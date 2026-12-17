@@ -243,8 +243,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Check contract event structs match docs/architecture/contract-events.md
-        run: node scripts/check-contract-event-drift.js
+      - name: Check contract event types match their off-chain mirrors
+        run: node scripts/check-contract-types.mjs
 
   test-all:
     name: All tests passed

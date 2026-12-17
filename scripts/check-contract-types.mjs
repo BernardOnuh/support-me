@@ -183,13 +183,13 @@ function parseCommonStructs() {
   return structs;
 }
 
-/** `### 2.x. \`EventName\`` sections: topic schema plus the rust value schema. */
+/** `###`/`####` event sections (numbered or not): topic schema plus the rust value schema. */
 function parseDocEvents() {
   const src = read(DOC);
   const events = new Map();
 
-  for (const section of src.split(/\n### /).slice(1)) {
-    const name = section.match(/^[\d.]+\s*`(\w+)`/)?.[1];
+  for (const section of src.split(/\n#{3,4} /).slice(1)) {
+    const name = section.match(/^(?:[\d.]+\s*)?`(\w+)`/)?.[1];
     if (!name) continue;
 
     const topicSchema = section.match(/\*\*Topic Schema\*\*:\s*`([^`]+)`/)?.[1];
@@ -200,12 +200,21 @@ function parseDocEvents() {
     if (!block) throw new Error(`${DOC}: ${name} has no rust value schema block`);
 
     const fields = [];
+    let pendingTopic = false;
     for (const raw of block.split('\n')) {
       const line = raw.trim();
+      if (line === '#[topic]') {
+        pendingTopic = true;
+        continue;
+      }
       if (/^pub struct /.test(line) || !line.startsWith('pub ')) continue;
       const field = line.match(/^pub (\w+):\s*.+$/);
       if (!field) throw new Error(`${DOC}: cannot parse "${line}" in ${name}`);
-      fields.push({ name: field[1], topic: /\/\/\s*\[topic\]/.test(line) });
+      fields.push({
+        name: field[1],
+        topic: pendingTopic || /\/\/\s*\[topic\]/.test(line),
+      });
+      pendingTopic = false;
     }
     if (fields.length === 0) throw new Error(`${DOC}: ${name} documents no fields`);
 

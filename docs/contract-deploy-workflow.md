@@ -170,7 +170,7 @@ make setup-tokens
 
 This deploys or resolves the Stellar Asset Contract (SAC) for native XLM and configured USDC (`GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA`), adds them to the donation contract's allowlist via `add_allowed_token`, and verifies them using `is_token_allowed`.
 
-To verify token allowlist consistency against `frontend/lib/assets.js`:
+To verify token allowlist consistency against `frontend/lib/assets.ts`:
 ```bash
 make check-tokens
 ```

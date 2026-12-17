@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 /**
- * Validates that all tokens defined in frontend/lib/assets.js have their
+ * Validates that all tokens defined in frontend/lib/assets.ts have their
  * Stellar Asset Contract (SAC) IDs allowlisted in the donation contract.
  */
 
@@ -33,7 +33,7 @@ if (!donationContractId) {
 
 console.log(`Checking token allowlist on donation contract: ${donationContractId}`);
 
-// Build asset list matching frontend/lib/assets.js
+// Build asset list matching frontend/lib/assets.ts
 const USDC_ISSUER = process.env.NEXT_PUBLIC_USDC_ISSUER || 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA';
 const USDT_ISSUER = process.env.NEXT_PUBLIC_USDT_ISSUER;
 
