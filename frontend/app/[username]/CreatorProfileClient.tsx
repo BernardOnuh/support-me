@@ -764,7 +764,6 @@ function CreatorProfileView({ username, locale, onLocaleChange }: CreatorProfile
                 width={96}
                 height={96}
                 className="w-full h-full object-cover"
-                unoptimized
               />
             ) : (
               <span className="text-3xl font-extrabold text-muted">

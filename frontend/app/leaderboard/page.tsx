@@ -482,7 +482,6 @@ function ParticipantRow({
               width={40}
               height={40}
               className="w-full h-full object-cover"
-              unoptimized
             />
           ) : (
             name.charAt(0).toUpperCase()
@@ -542,7 +541,6 @@ function PodiumAvatar({
             width={isFirst ? 80 : 64}
             height={isFirst ? 80 : 64}
             className="w-full h-full object-cover"
-            unoptimized
           />
         ) : (
           name.charAt(0).toUpperCase()
