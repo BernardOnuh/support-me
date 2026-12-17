@@ -1,7 +1,7 @@
 'use client';
 
 import { Suspense, useEffect, useRef, useState } from 'react';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import { TipJarLoader } from '@/components/TipJarLoader';
 import { ThemeToggle } from '@/components/ThemeToggle';
@@ -42,14 +42,19 @@ const MISSING_PARAMS_ERROR: WalletConnectErrorData = {
 
 function TwitterCallbackContent() {
   const router = useRouter();
+  const pathname = usePathname();
   const searchParams = useSearchParams();
   const { completeTwitterLogin } = useAuth();
   const [exchangeError, setExchangeError] = useState<WalletConnectErrorData | null>(null);
   const attempted = useRef(false);
 
-  const code = searchParams.get('code');
-  const state = searchParams.get('state');
-  const deniedError = searchParams.get('error');
+  // Captured once on first render: the effect below strips the query string
+  // from the address bar, after which useSearchParams() no longer has it.
+  const [{ code, state, deniedError }] = useState(() => ({
+    code: searchParams.get('code'),
+    state: searchParams.get('state'),
+    deniedError: searchParams.get('error'),
+  }));
 
   // These two cases are pure functions of the URL Twitter redirected back
   // with - derived directly during render rather than via setState in the
@@ -58,6 +63,11 @@ function TwitterCallbackContent() {
   const error = paramsError ?? exchangeError;
 
   useEffect(() => {
+    // Drop the single-use code/state from the address bar, history and
+    // screenshots right away - before the network request, and whether or
+    // not it succeeds. Idempotent, so the Strict Mode double effect is harmless.
+    window.history.replaceState(null, '', pathname);
+
     // Effects can run twice in dev (React Strict Mode); the backend's OAuth
     // state is single-use, so a second attempt with the same code/state
     // would fail anyway, but avoiding it keeps behavior identical outside
@@ -72,7 +82,7 @@ function TwitterCallbackContent() {
       .catch((err) => {
         setExchangeError(describeTwitterAuthError(err));
       });
-  }, [code, state, paramsError, completeTwitterLogin, router]);
+  }, [code, state, paramsError, completeTwitterLogin, router, pathname]);
 
   if (error) {
     return (
