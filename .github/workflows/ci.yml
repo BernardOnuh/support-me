@@ -22,6 +22,15 @@ jobs:
       - name: Compare shared contract IDs across frontend/.env.example and backend/.env.example
         run: node scripts/check-env-example-drift.js
 
+  docs-index:
+    name: Check docs index
+    runs-on: ubuntu-latest
+    timeout-minutes: 5  # #741: node script only
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check every docs Markdown file is linked from docs/README.md
+        run: node scripts/check-docs-index.js
+
   contracts:
     name: Contracts (Rust/Soroban)
     runs-on: ubuntu-latest
@@ -261,7 +270,7 @@ jobs:
     # so on a push to main it reports "skipped" rather than succeeding; allow
     # that specific outcome through rather than blocking test-all on it.
     if: always()
-    needs: [env-example-drift, contracts, backend, frontend, e2e, dependency-review, type-drift]
+    needs: [env-example-drift, docs-index, contracts, backend, frontend, e2e, dependency-review, type-drift]
     steps:
       - name: Fail if any required job did not succeed or get skipped
         run: |
