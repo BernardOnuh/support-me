@@ -32,13 +32,17 @@ export function PublicNav({ connectAction, showTestnetBadge = true }: PublicNavP
   const { user } = useAuth();
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
+  const [prevPathname, setPrevPathname] = useState(pathname);
   const toggleRef = useRef<HTMLButtonElement>(null);
 
   const links = user ? [...LINKS, { href: '/app', label: 'App' }] : LINKS;
 
-  useEffect(() => {
+  // Close the drawer when the route changes (adjusting state during render,
+  // per https://react.dev/learn/you-might-not-need-an-effect).
+  if (prevPathname !== pathname) {
+    setPrevPathname(pathname);
     setOpen(false);
-  }, [pathname]);
+  }
 
   useEffect(() => {
     if (!open) return;

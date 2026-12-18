@@ -1,11 +1,12 @@
+import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { PublicNav } from '../PublicNav';
 
-jest.mock('next/navigation', () => ({ usePathname: () => '/discover' }));
-jest.mock('@/context/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
-jest.mock('@/components/WalletMenu', () => ({ WalletMenu: () => <div /> }));
-jest.mock('@/components/ThemeToggle', () => ({ ThemeToggle: () => <div /> }));
-jest.mock('@/components/TestnetBadge', () => ({ TestnetBadge: () => <div /> }));
+vi.mock('next/navigation', () => ({ usePathname: () => '/discover' }));
+vi.mock('@/context/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
+vi.mock('@/components/WalletMenu', () => ({ WalletMenu: () => null }));
+vi.mock('@/components/ThemeToggle', () => ({ ThemeToggle: () => null }));
+vi.mock('@/components/TestnetBadge', () => ({ TestnetBadge: () => null }));
 
 describe('PublicNav', () => {
   it('hides the drawer until the toggle is pressed and lists every link', () => {
