@@ -21,6 +21,7 @@ import { availableAssetCodes, getAsset } from '@/lib/assets';
 import { ShareModal } from '@/components/ShareModal';
 import { fundWithFriendbot } from '@/lib/contract';
 import { horizonServer } from '@/lib/stellarNetwork';
+import { profileUrl as buildProfileUrl } from '@/lib/siteUrl';
 
 
 export const BALANCE_HIDDEN_STORAGE_KEY = 'balance_hidden';
@@ -108,10 +109,7 @@ export default function AppHubPage() {
     loadBalances();
   }, [loadBalances]);
 
-  const profileUrl =
-    creator && typeof window !== 'undefined'
-      ? `${window.location.origin}/${creator.username}`
-      : '';
+  const profileUrl = creator ? buildProfileUrl(creator.username) : '';
 
   // Total portfolio value in USD across every asset we have a price for. Null
   // when we can't price anything, so we can fall back to the per-asset list.

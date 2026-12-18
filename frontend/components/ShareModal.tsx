@@ -10,8 +10,7 @@ import {
 import { notify } from '@/lib/notify';
 import { QrCodeCard } from '@/components/QrCodeCard';
 import { useFocusTrap } from '@/lib/useFocusTrap';
-
-const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://support-mee.vercel.app';
+import { profileUrl as buildProfileUrl } from '@/lib/siteUrl';
 
 export interface ShareModalCreator {
   username: string;
@@ -53,10 +52,7 @@ export function ShareModal({
     onEscape: onClose,
   });
 
-  const profileUrl =
-    typeof window !== 'undefined'
-      ? `${window.location.origin}/${creator.username}`
-      : `${SITE_URL}/${creator.username}`;
+  const profileUrl = buildProfileUrl(creator.username);
 
   const handleCopy = async () => {
     if (!profileUrl) return;

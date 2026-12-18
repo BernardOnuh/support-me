@@ -5,10 +5,10 @@ import { useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import { ProtectedRoute } from '@/components/ProtectedRoute';
 import { API_URL } from '@/lib/api';
-
-const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://support-mee.vercel.app';
+import { getSiteUrl } from '@/lib/siteUrl';
 
 export default function CreateUsernamePage() {
+  const siteUrl = getSiteUrl();
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [error, setError] = useState('');
@@ -97,7 +97,7 @@ export default function CreateUsernamePage() {
                 </label>
                 <div className="flex items-center">
                   <span className="text-muted px-4 py-3 bg-accent-bg border-2 border-r-0 border-ink rounded-l-xl text-sm font-bold">
-                    {SITE_URL.replace(/\/$/, '')}/
+                    {siteUrl}/
                   </span>
                   <input
                     id="username"

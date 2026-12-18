@@ -256,7 +256,7 @@ describe('CreatorProfileClient', () => {
       await user.click(await screen.findByRole('button', { name: 'Share on X/Twitter' }));
 
       expect(clipboard).toHaveBeenCalledWith(
-        `${process.env.NEXT_PUBLIC_SITE_URL || 'https://support-mee.vercel.app'}/alice`
+        `${window.location.origin}/alice`
       );
     } finally {
       open.mockRestore();

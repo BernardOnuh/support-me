@@ -35,6 +35,7 @@ import { TipJarLoader } from '@/components/TipJarLoader';
 import { LanguageSwitcher } from '@/components/LanguageSwitcher';
 import { getMessages, useDocumentLang, useLocalePreference, type Locale } from '@/lib/i18n';
 import { THEME_LAYOUTS, themeStyle, type ProfileTheme } from '@/lib/theme';
+import { profileUrl as buildProfileUrl } from '@/lib/siteUrl';
 
 
 
@@ -715,8 +716,7 @@ function CreatorProfileView({ username, locale, onLocaleChange }: CreatorProfile
   const socialEntries = Object.entries(socialLinks).filter(([, url]) => isHttpUrl(url));
 
   const displayName = creator.displayName || creator.username;
-  const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://support-mee.vercel.app';
-  const profileUrl = `${SITE_URL}/${creator.username}`;
+  const profileUrl = buildProfileUrl(creator.username);
 
   const handleCopyLink = async () => {
     try {
