@@ -146,3 +146,33 @@ describe('AppNav mobile surfaces are unchanged (#151)', () => {
     expect(bottomNav.getByRole('link', { name: /activity/i })).toHaveAttribute('href', '/activity');
   });
 });
+
+describe('AppNav mobile drawer keyboard behavior (#714)', () => {
+  it('closes the drawer on Escape and returns focus to the toggle', () => {
+    render(<AppNav />);
+    const toggleButton = screen.getByRole('button', { name: /toggle mobile menu/i });
+
+    // jsdom's fireEvent.click doesn't move focus the way a real click does,
+    // so focus the trigger first: useFocusTrap captures document.activeElement
+    // as "the opener" when the drawer opens, to restore it on Escape.
+    toggleButton.focus();
+    fireEvent.click(toggleButton);
+    expect(screen.getByTestId('mobile-menu')).toBeInTheDocument();
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+
+    expect(screen.queryByTestId('mobile-menu')).not.toBeInTheDocument();
+    expect(toggleButton).toHaveFocus();
+  });
+
+  it('closes the drawer when the route changes', () => {
+    const { rerender } = render(<AppNav />);
+    fireEvent.click(screen.getByRole('button', { name: /toggle mobile menu/i }));
+    expect(screen.getByTestId('mobile-menu')).toBeInTheDocument();
+
+    pathname.current = '/dashboard';
+    rerender(<AppNav />);
+
+    expect(screen.queryByTestId('mobile-menu')).not.toBeInTheDocument();
+  });
+});
