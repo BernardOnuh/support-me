@@ -40,7 +40,7 @@ import app from "../../app";
 import prisma from "../../prisma";
 import { getJwtSecret } from "../../config";
 import { JWT_ALGORITHM, JWT_AUDIENCE, JWT_ISSUER } from "../../lib/tokens";
-import { generateToken } from "../../middleware/auth";
+import { clearDeletedAtCache, generateToken } from "../../middleware/auth";
 import { challenges } from "../../routes/auth";
 import {
   ACCOUNT_DELETE_REAUTH_WINDOW_SECONDS,
@@ -83,6 +83,7 @@ function signChallenge(keypair: Keypair, message: string): string {
 }
 
 beforeEach(() => {
+  clearDeletedAtCache();
   exportRateLimiter.clear();
   deleteRateLimiter.clear();
   challenges.clear();
@@ -630,5 +631,58 @@ describe("POST /api/account/delete", () => {
       .send({ confirm: "DELETE" });
 
     expect(otherRes.status).toBe(200);
+  });
+
+  it("immediately invalidates the soft-delete cache and clears auth cookie after deletion (#666)", async () => {
+    const userId = 42;
+    const userToken = generateToken(userId, "GDELETEDUSERADDRESS");
+
+    // 1. Seed authMiddleware's 30s deletedAtCache with `null` via an authenticated request.
+    mockedPrisma.user.findUnique.mockResolvedValue({
+      id: userId,
+      walletAddress: "GDELETEDUSERADDRESS",
+      email: "user@example.com",
+      createdAt: new Date("2026-01-01T00:00:00.000Z"),
+      deletedAt: null,
+      creator: null,
+    });
+
+    const exportBefore = await request(app)
+      .get("/api/account/export")
+      .set("Authorization", `Bearer ${userToken}`);
+    expect(exportBefore.status).toBe(200);
+
+    // 2. Delete the account.
+    const deletedAt = new Date("2026-09-24T00:00:00.000Z");
+    mockedPrisma.user.update.mockResolvedValue({
+      id: userId,
+      walletAddress: "GDELETEDUSERADDRESS",
+      email: null,
+      deletedAt,
+    });
+
+    const deleteRes = await request(app)
+      .post("/api/account/delete")
+      .set("Authorization", `Bearer ${userToken}`)
+      .send({ confirm: "DELETE" });
+
+    expect(deleteRes.status).toBe(200);
+    expect(deleteRes.body.deleted).toBe(true);
+    const setCookie = deleteRes.headers["set-cookie"] as string[] | undefined;
+    expect(setCookie?.some((c) => c.startsWith("token=;"))).toBe(true);
+
+    // 3. Subsequent request with the same old token must be rejected with 401 immediately.
+    mockedPrisma.user.findUnique.mockResolvedValue({
+      id: userId,
+      walletAddress: "GDELETEDUSERADDRESS",
+      deletedAt,
+      creator: null,
+    });
+
+    const exportAfter = await request(app)
+      .get("/api/account/export")
+      .set("Authorization", `Bearer ${userToken}`);
+    expect(exportAfter.status).toBe(401);
+    expect(exportAfter.body.code).toBe("UNAUTHORIZED");
   });
 });

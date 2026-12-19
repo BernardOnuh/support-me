@@ -35,6 +35,10 @@ export function clearDeletedAtCache(): void {
   deletedAtCache.clear();
 }
 
+export function forgetUser(userId: number): void {
+  deletedAtCache.delete(String(userId));
+}
+
 export async function isUserDeleted(userId: number): Promise<boolean> {
   const cached = await deletedAtCache.getOrSet(String(userId), async () => {
     const user = await prisma.user.findUnique({

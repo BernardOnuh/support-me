@@ -90,6 +90,12 @@ export class TtlCache<T> {
     return promise;
   }
 
+  delete(key: string): void {
+    this.bumpGeneration(key);
+    this.store.delete(key);
+    this.inFlight.delete(key);
+  }
+
   clear(): void {
     for (const key of this.store.keys()) {
       this.bumpGeneration(key);

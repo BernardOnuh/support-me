@@ -1,7 +1,7 @@
 import { Router, Response, Request } from "express";
 import { Prisma } from "@prisma/client";
 import prisma from "../prisma";
-import { authMiddleware, AuthRequest } from "../middleware/auth";
+import { authMiddleware, AuthRequest, forgetUser } from "../middleware/auth";
 import { asyncHandler } from "../middleware/asyncHandler";
 import { validate } from "../middleware/validate";
 import { deleteAccountSchema } from "../schemas/account";
@@ -13,7 +13,7 @@ import {
 import { rateLimit } from "../middleware/rateLimit";
 import { RateLimiter } from "../services/rateLimiter";
 import { verifyWalletOwnership } from "../services/walletProof";
-import { challenges } from "./auth";
+import { challenges, clearAuthCookie } from "./auth";
 import { log } from "../lib/logger";
 
 const router = Router();
@@ -280,6 +280,8 @@ router.post(
     }
 
     if (user.deletedAt) {
+      forgetUser(user.id);
+      clearAuthCookie(res);
       return res.json({
         deleted: true,
         deletedAt: user.deletedAt,
@@ -334,6 +336,9 @@ router.post(
 
     const results = await prisma.$transaction(operations);
     const updatedUser = results[0] as { deletedAt: Date | null };
+
+    forgetUser(user.id);
+    clearAuthCookie(res);
 
     return res.json({
       deleted: true,
