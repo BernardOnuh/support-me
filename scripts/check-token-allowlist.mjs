@@ -7,7 +7,26 @@
 
 import fs from 'fs';
 import path from 'path';
-import * as StellarSdk from '@stellar/stellar-sdk';
+import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
+
+// @stellar/stellar-sdk is installed in the sibling frontend/ workspace, not in
+// scripts/ (which has no node_modules of its own). Resolve its path from there,
+// then dynamic-import it — which works whether the SDK ships as ESM or CJS.
+const require = createRequire(new URL('../frontend/package.json', import.meta.url));
+let StellarSdk;
+try {
+  StellarSdk = await import(pathToFileURL(require.resolve('@stellar/stellar-sdk')).href);
+} catch (err) {
+  if (err?.code === 'MODULE_NOT_FOUND' || err?.code === 'ERR_MODULE_NOT_FOUND') {
+    console.error(
+      'Error: @stellar/stellar-sdk could not be resolved from frontend/node_modules.\n' +
+      'Install frontend dependencies first: cd frontend && npm ci'
+    );
+    process.exit(1);
+  }
+  throw err;
+}
 
 const RPC_URL = process.env.SOROBAN_RPC_URL || 'https://soroban-testnet.stellar.org';
 const NETWORK_PASSPHRASE = StellarSdk.Networks.TESTNET;

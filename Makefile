@@ -19,6 +19,7 @@ deploy-testnet:
 setup-tokens:
 	bash scripts/testnet-setup-tokens.sh
 
+# Requires frontend dependencies installed: cd frontend && npm ci
 check-tokens:
 	node scripts/check-token-allowlist.mjs
 
