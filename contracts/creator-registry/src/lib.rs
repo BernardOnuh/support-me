@@ -11,8 +11,8 @@
 //! High-risk administrative actions (repointing the donation contract,
 //! rotating admins, modifying threshold) require multi-signature approval and
 //! timelock delay before execution. Only `SetDonationContract`, `AddAdmin`,
-//! `RemoveAdmin` and `SetThreshold` apply to the registry; any other action is
-//! rejected at proposal time with [`RegistryError::UnsupportedAction`].
+//! `RemoveAdmin`, `SetThreshold` and `RevokeUsername` apply to the registry.
+//! Other actions are rejected with [`RegistryError::UnsupportedAction`].
 //!
 //! Initialization happens atomically at deploy time through `__constructor`;
 //! there is no separate public initializer that could be front-run.
@@ -44,6 +44,7 @@ const CANCEL_KEY: Symbol = symbol_short!("cancel");
 const DONATION_KEY: Symbol = symbol_short!("don_ctr");
 const GOAL_KEY: Symbol = symbol_short!("goal");
 const USERNAME_KEY: Symbol = symbol_short!("uname");
+const USERNAME_CHANGED_KEY: Symbol = symbol_short!("uname_chg");
 
 /// Maximum username length, in bytes.
 pub const MAX_USERNAME_LENGTH: u32 = 32;
@@ -52,6 +53,25 @@ pub const MAX_USERNAME_LENGTH: u32 = 32;
 #[contractevent(topics = ["created"])]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CreatedEvent {
+    #[topic]
+    pub creator: Address,
+    pub username: String,
+}
+
+/// Emitted when a creator changes their registered username.
+#[contractevent(topics = ["username_changed"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UsernameChangedEvent {
+    #[topic]
+    pub creator: Address,
+    pub old_username: String,
+    pub new_username: String,
+}
+
+/// Emitted when an admin proposal releases a creator's username.
+#[contractevent(topics = ["username_revoked"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UsernameRevokedEvent {
     #[topic]
     pub creator: Address,
     pub username: String,
@@ -186,6 +206,9 @@ pub enum RegistryError {
     AdminAlreadyExists = 25,
     /// `RemoveAdmin` targets an address that is not an admin (#560).
     AdminNotFound = 26,
+    CreatorNotRegistered = 27,
+    UsernameChangeLimit = 28,
+    UsernameMismatch = 29,
 }
 
 #[contract]
@@ -508,6 +531,16 @@ impl CreatorRegistryContract {
                 }
                 .publish(&env);
             }
+            AdminAction::RevokeUsername(creator, username) => {
+                let mut profile = Self::profile_for_revocation(&env, &creator, &username);
+                env.storage()
+                    .persistent()
+                    .remove(&(USERNAME_KEY, username.clone()));
+                profile.username = String::from_bytes(&env, &[]);
+                env.storage().persistent().set(&creator, &profile);
+                Self::extend_creator_entries(&env, &creator, &profile);
+                UsernameRevokedEvent { creator, username }.publish(&env);
+            }
             // The admin set can change between proposal and execution, so an
             // Add/Remove that would now be a no-op fails instead of being
             // marked executed (#560).
@@ -605,12 +638,17 @@ impl CreatorRegistryContract {
         .publish(&env);
     }
 
-    /// Point the registry at a new donation contract (e.g. after a
-    /// redeployment). Enforces multi-sig when threshold > 1.
+    /// Point the registry at a new donation contract.
+    /// Direct updates require threshold 1 and a zero timelock.
     pub fn set_donation_contract(env: Env, donation_contract: Address) {
         extend_instance_ttl(&env);
         let threshold: u32 = env.storage().instance().get(&THRESHOLD_KEY).unwrap_or(1);
-        if threshold == 1 {
+        let timelock: u64 = env
+            .storage()
+            .instance()
+            .get(&TIMELOCK_DELAY_KEY)
+            .unwrap_or(0);
+        if threshold == 1 && timelock == 0 {
             let admin: Address = match env.storage().instance().get(&ADMIN_KEY) {
                 Some(a) => a,
                 None => soroban_sdk::panic_with_error!(&env, RegistryError::NotInitialized),
@@ -638,12 +676,7 @@ impl CreatorRegistryContract {
         extend_instance_ttl(&env);
         Self::validate_username(&env, &username);
         let username_key = (USERNAME_KEY, username.clone());
-        if let Some(existing_address) = env.storage().persistent().get::<_, Address>(&username_key)
-        {
-            if existing_address != creator {
-                soroban_sdk::panic_with_error!(&env, RegistryError::UsernameTaken);
-            }
-        }
+        Self::require_username_available(&env, &creator, &username_key);
 
         let profile = if let Some(p) = env
             .storage()
@@ -673,10 +706,63 @@ impl CreatorRegistryContract {
 
         env.storage().persistent().set(&creator, &profile);
         env.storage().persistent().set(&username_key, &creator);
-        extend_persistent_ttl(&env, &creator);
-        extend_persistent_ttl(&env, &username_key);
+        Self::extend_creator_entries(&env, &creator, &profile);
         CreatedEvent { creator, username }.publish(&env);
 
+        profile
+    }
+
+    /// Change a registered username once per creator address, preserving its profile.
+    pub fn change_username(env: Env, creator: Address, username: String) -> CreatorProfile {
+        creator.require_auth();
+        Self::validate_username(&env, &username);
+        let mut profile = Self::get_creator(env.clone(), creator.clone()).unwrap_or_else(|| {
+            soroban_sdk::panic_with_error!(&env, RegistryError::CreatorNotRegistered)
+        });
+
+        if profile.username == username {
+            return profile;
+        }
+        let change_key = (USERNAME_CHANGED_KEY, creator.clone());
+        let storage = env.storage().persistent();
+        if storage.has(&change_key) {
+            soroban_sdk::panic_with_error!(&env, RegistryError::UsernameChangeLimit);
+        }
+
+        let username_key = (USERNAME_KEY, username.clone());
+        Self::require_username_available(&env, &creator, &username_key);
+        let old_username = profile.username;
+        storage.remove(&(USERNAME_KEY, old_username.clone()));
+        profile.username = username.clone();
+        storage.set(&creator, &profile);
+        storage.set(&username_key, &creator);
+        storage.set(&change_key, &true);
+        extend_instance_ttl(&env);
+        Self::extend_creator_entries(&env, &creator, &profile);
+        UsernameChangedEvent {
+            creator,
+            old_username,
+            new_username: username,
+        }
+        .publish(&env);
+        profile
+    }
+
+    fn require_username_available(env: &Env, creator: &Address, key: &(Symbol, String)) {
+        if let Some(owner) = env.storage().persistent().get::<_, Address>(key) {
+            if owner != *creator {
+                soroban_sdk::panic_with_error!(env, RegistryError::UsernameTaken);
+            }
+        }
+    }
+
+    fn profile_for_revocation(env: &Env, creator: &Address, username: &String) -> CreatorProfile {
+        let profile = Self::get_creator(env.clone(), creator.clone()).unwrap_or_else(|| {
+            soroban_sdk::panic_with_error!(env, RegistryError::CreatorNotRegistered)
+        });
+        if profile.username != *username {
+            soroban_sdk::panic_with_error!(env, RegistryError::UsernameMismatch);
+        }
         profile
     }
 
@@ -805,6 +891,10 @@ impl CreatorRegistryContract {
         if !profile.username.is_empty() {
             extend_persistent_ttl(env, &(USERNAME_KEY, profile.username.clone()));
         }
+        let change_key = (USERNAME_CHANGED_KEY, creator.clone());
+        if env.storage().persistent().has(&change_key) {
+            extend_persistent_ttl(env, &change_key);
+        }
         let goal_key = (GOAL_KEY, creator.clone());
         if env.storage().persistent().has(&goal_key) {
             extend_persistent_ttl(env, &goal_key);
@@ -845,9 +935,13 @@ impl CreatorRegistryContract {
                     soroban_sdk::panic_with_error!(env, RegistryError::InvalidThreshold);
                 }
             }
+            AdminAction::RevokeUsername(creator, username) => {
+                Self::profile_for_revocation(env, creator, username);
+            }
             // Nothing in current state makes a new donation contract address
             // invalid; unsupported actions were already rejected.
             AdminAction::SetDonationContract(_)
+            | AdminAction::SetRegistry(_)
             | AdminAction::SetExecutor(_)
             | AdminAction::Pause
             | AdminAction::Unpause
@@ -863,6 +957,7 @@ impl CreatorRegistryContract {
     fn is_supported_action(action: &AdminAction) -> bool {
         match action {
             AdminAction::SetDonationContract(_)
+            | AdminAction::RevokeUsername(_, _)
             | AdminAction::AddAdmin(_)
             | AdminAction::RemoveAdmin(_)
             | AdminAction::SetThreshold(_) => true,
@@ -957,6 +1052,125 @@ mod tests {
 
         assert_eq!(profile.donation_count, 0);
         assert_eq!(profile.total_donations, 0);
+    }
+
+    #[test]
+    fn test_change_username_updates_lookup_and_preserves_profile() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let (client, _, donation) = setup(&env);
+        let creator = Address::generate(&env);
+        let other = Address::generate(&env);
+        let old = s(&env, "old_name");
+        let new = s(&env, "new_name");
+        let taken = s(&env, "taken");
+        client.register_creator(&creator, &old);
+        client.register_creator(&other, &taken);
+        client.record_donation(&donation, &creator, &40);
+        client.set_goal(&creator, &100);
+
+        assert_eq!(
+            client.try_change_username(&creator, &taken),
+            Err(Ok(RegistryError::UsernameTaken.into()))
+        );
+        assert_eq!(
+            client.try_change_username(&creator, &s(&env, "Invalid")),
+            Err(Ok(RegistryError::InvalidUsernameChars.into()))
+        );
+        let mut expected = client.get_creator(&creator).unwrap();
+        assert_eq!(client.change_username(&creator, &old), expected);
+
+        expected.username = new.clone();
+        assert_eq!(client.change_username(&creator, &new), expected);
+        assert_eq!(reg_events_by_topic(&env, "username_changed"), 1);
+        assert_eq!(client.get_creator_by_username(&new), Some(expected));
+        assert_eq!(client.get_creator_by_username(&old), None);
+        assert_eq!(client.get_goal(&creator), Some(100));
+        assert_eq!(
+            client.try_change_username(&creator, &s(&env, "third_name")),
+            Err(Ok(RegistryError::UsernameChangeLimit.into()))
+        );
+        client.register_creator(&Address::generate(&env), &old);
+    }
+
+    #[test]
+    fn test_revocation_obeys_timelock_and_preserves_creator_history() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let admin = Address::generate(&env);
+        let donation = Address::generate(&env);
+        let creator = Address::generate(&env);
+        let old = s(&env, "old_name");
+        let name = s(&env, "new_name");
+        let id = env.register(
+            CreatorRegistryContract,
+            (vec![&env, admin.clone()], 1u32, 50u64, donation.clone()),
+        );
+        let client = CreatorRegistryContractClient::new(&env, &id);
+        client.register_creator(&creator, &old);
+        client.record_donation(&donation, &creator, &25);
+        let stale = client.propose_admin_action(
+            &admin,
+            &AdminAction::RevokeUsername(creator.clone(), old.clone()),
+        );
+        client.change_username(&creator, &name);
+        let action = AdminAction::RevokeUsername(creator.clone(), name.clone());
+        assert_eq!(
+            client.try_propose_admin_action(&creator, &action),
+            Err(Ok(RegistryError::Unauthorized.into()))
+        );
+        let revoke = client.propose_admin_action(&admin, &action);
+        assert_eq!(
+            client.try_execute_admin_action(&admin, &revoke),
+            Err(Ok(RegistryError::TimelockNotElapsed.into()))
+        );
+        env.ledger().with_mut(|li| li.timestamp += 50);
+        assert_eq!(
+            client.try_execute_admin_action(&admin, &stale),
+            Err(Ok(RegistryError::UsernameMismatch.into()))
+        );
+        client.execute_admin_action(&admin, &revoke);
+        assert_eq!(reg_events_by_topic(&env, "username_revoked"), 1);
+        assert_eq!(client.get_creator_by_username(&name), None);
+        assert_eq!(client.get_creator(&creator), None);
+        client.register_creator(&Address::generate(&env), &name);
+        let restored = client.register_creator(&creator, &old);
+        assert_eq!(restored.total_donations, 25);
+        assert_eq!(restored.donation_count, 1);
+        assert_eq!(
+            client.try_change_username(&creator, &s(&env, "another_name")),
+            Err(Ok(RegistryError::UsernameChangeLimit.into()))
+        );
+    }
+
+    #[test]
+    fn test_direct_donation_contract_update_requires_zero_timelock() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let admin = Address::generate(&env);
+        let donation = Address::generate(&env);
+        let replacement = Address::generate(&env);
+        let id = env.register(
+            CreatorRegistryContract,
+            (vec![&env, admin.clone()], 1u32, 50u64, donation),
+        );
+        let client = CreatorRegistryContractClient::new(&env, &id);
+
+        assert_eq!(
+            client.try_set_donation_contract(&replacement),
+            Err(Ok(RegistryError::MultiSigRequired.into()))
+        );
+        let proposal = client.propose_admin_action(
+            &admin,
+            &AdminAction::SetDonationContract(replacement.clone()),
+        );
+        assert_eq!(
+            client.try_execute_admin_action(&admin, &proposal),
+            Err(Ok(RegistryError::TimelockNotElapsed.into()))
+        );
+        env.ledger().with_mut(|li| li.timestamp += 50);
+        client.execute_admin_action(&admin, &proposal);
+        client.record_donation(&replacement, &Address::generate(&env), &10);
     }
 
     #[test]

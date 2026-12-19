@@ -14,6 +14,13 @@ To protect user funds and creator registry records against single-key compromise
 5. **Proposal Cancellation**: A proposal's original creator can unilaterally cancel it via `cancel_admin_action`. Other admins can also cancel a proposal once a threshold of non-proposer admins approve cancellation. Cancelled proposals can never be executed.
 6. **Dynamic Approval Recount**: Approvals are recounted against the current admin set at execution time. If an admin who approved a proposal is later removed via `RemoveAdmin`, their approval no longer counts toward the threshold.
 
+The direct setters `set_executor`, `add_allowed_token`, `remove_allowed_token`,
+`set_min_donation`, `set_max_donation`, and the registry's
+`set_donation_contract` require threshold 1 and a zero timelock. Otherwise
+they return `MultiSigRequired` and the equivalent proposal follows the
+configured approvals and delay. The proposal creator supplies the first
+approval, so a threshold-1 proposal needs only execution after its ETA.
+
 ---
 
 ## 2. High-Risk Administrative Actions
@@ -36,6 +43,19 @@ The following actions are supported exclusively by the `donation` contract (and 
 - `RemoveAllowedToken(Address)`: Removes a token from the allowlist. JSON: `{"RemoveAllowedToken": "<TOKEN_ADDRESS>"}`
 - `SetMinDonation(i128)`: Sets the minimum donation guardrail in stroops (0 disables). JSON: `{"SetMinDonation": 10000000}`
 - `SetMaxDonation(i128)`: Sets the maximum donation guardrail in stroops (0 disables). JSON: `{"SetMaxDonation": 1000000000}`
+
+### Creator Registry Username Revocation
+
+`RevokeUsername(Address, String)` releases the specified creator's current
+username. The proposal must supply the creator address and the exact name
+that should be released. The registry checks both at proposal creation and
+execution. A creator who renames while the proposal waits keeps the new name.
+
+The released name is available for registration. The creator's donation totals,
+registration timestamp, and funding goal stay with the original address. The
+same creator can register an available name again. If an admin releases a name
+for a key rotation, the new wallet must sign its own registration and the open
+name can be claimed by another wallet first.
 
 ---
 

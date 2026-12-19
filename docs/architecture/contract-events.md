@@ -10,7 +10,7 @@ Historically, off-chain backend systems had to periodically poll contract state 
 
 SupportMe contracts now emit self-contained events for all key on-chain state mutations. Every event payload carries sufficient contextual data (including involved parties, token asset address, amounts, and schedule timestamps) so that indexers, listeners, and backend services can reconcile off-chain database state without making follow-up RPC queries.
 
-Between the two contracts there are 20 distinct event topics (§2). The backend's `SorobanEventListener` only reconciles the six that have a corresponding row to update in Postgres — `donated`, `subscribed`, `sub_cancelled`, `goal_upd`, `sub_failed`, and `don_rec` (§3). The remaining fourteen — creator registration and the admin-governance/guardrail topics — are emitted for on-chain transparency and external indexers; the listener's `processEvent` switch has no case for them and its `default` branch returns `false` without writing to the database.
+Between the two contracts there are 22 distinct event topics (§2). The backend's `SorobanEventListener` only reconciles the six that have a corresponding row to update in Postgres — `donated`, `subscribed`, `sub_cancelled`, `goal_upd`, `sub_failed`, and `don_rec` (§3). The remaining sixteen — creator username lifecycle and the admin-governance/guardrail topics — are emitted for on-chain transparency and external indexers; the listener's `processEvent` switch has no case for them and its `default` branch returns `false` without writing to the database.
 
 ```
 +---------------------+           +------------------------+
@@ -372,6 +372,33 @@ Also emitted by the registry's legacy single-admin `set_donation_contract`.
 
 ---
 
+### 2.20. `UsernameChangedEvent`
+Emitted after a creator signs `change_username` and replaces their registry username.
+
+- **Topic Schema**: `["username_changed", creator: Address]`
+- **Value Schema**:
+  ```rust
+  pub struct UsernameChangedEvent {
+      pub creator: Address, // [topic]
+      pub old_username: String,
+      pub new_username: String,
+  }
+  ```
+
+### 2.21. `UsernameRevokedEvent`
+Emitted when the registry executes a `RevokeUsername` proposal.
+
+- **Topic Schema**: `["username_revoked", creator: Address]`
+- **Value Schema**:
+  ```rust
+  pub struct UsernameRevokedEvent {
+      pub creator: Address, // [topic]
+      pub username: String,
+  }
+  ```
+
+---
+
 ## 3. Backend Event Consumption & Reconciliation
 
 The backend's `SorobanEventListener` (`backend/src/services/sorobanEventListener.ts`) consumes these events using Soroban RPC cursor pagination.
@@ -431,8 +458,17 @@ case "sub_failed": {
 }
 ```
 
-### 3.5. Unreconciled Events: Creator Registration and Admin Governance/Guardrails
-`created`, the five admin-set/registry topics (`admin_added`, `admin_removed`, `threshold_chg`, `registry_chg` on `donation`, `donation_chg` on `creator-registry`), the four proposal-lifecycle topics (`prop_created`, `prop_approved`, `prop_exec`, `prop_cancelled`), and the five guardrail-change topics (`allow_tok`, `min_don`, `max_don`, `pause_chg`, `exec_chg`) are emitted on-chain but have no corresponding `case` in `processEvent`'s `switch` — they fall through to `default` and are neither published on `eventBus` nor written to Postgres. There is no `AdminProposal` table in `schema.prisma`, so that state currently has no off-chain home to reconcile into; a creator's registration is instead captured by the backend's own `POST`-time username write, not by observing `created`.
+### 3.5. Unreconciled Events: Creator Usernames and Admin Governance/Guardrails
+`created`, `username_changed`, `username_revoked`, the five admin-set/registry topics (`admin_added`, `admin_removed`, `threshold_chg`, `registry_chg` on `donation`, `donation_chg` on `creator-registry`), the four proposal-lifecycle topics (`prop_created`, `prop_approved`, `prop_exec`, `prop_cancelled`), and the five guardrail-change topics (`allow_tok`, `min_don`, `max_don`, `pause_chg`, `exec_chg`) are emitted on-chain but have no corresponding `case` in `processEvent`'s `switch` — they fall through to `default` and are neither published on `eventBus` nor written to Postgres. There is no `AdminProposal` table in `schema.prisma`, so that state currently has no off-chain home to reconcile into; a creator's registration is instead captured by the backend's own `POST`-time username write, not by observing `created`.
+
+Creators can call `change_username` on the registry once per wallet. The old
+name is released immediately and registry lookups use the new name. The
+backend continues to enforce reserved names when validating web usernames.
+The contract validates format and uniqueness for direct registry calls.
+The web frontend uses usernames stored by the backend, so on-chain renames
+and revocations leave web profile URLs as they were. Integrations that read
+the registry can use the events above or query `get_creator_by_username`
+directly. See the governance runbook for username revocation and key rotation.
 
 ### 3.6. Real-Time Dashboard Updates (SSE)
 All processed events are published onto `eventBus` and broadcast via Server-Sent Events at `GET /api/events` to any open creator dashboards or activity monitors.
