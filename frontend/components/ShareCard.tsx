@@ -4,8 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { QRCodeCanvas } from 'qrcode.react';
 import { toast } from 'sonner';
 import { downloadBlob } from '@/lib/download';
-
-const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://support-mee.vercel.app';
+import { SITE_URL } from '@/lib/site';
 
 interface ShareCardCreator {
   username: string;

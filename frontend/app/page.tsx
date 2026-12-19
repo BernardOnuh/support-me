@@ -5,9 +5,10 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import { TipJar } from '@/components/TipJar';
-import { WalletMenu } from '@/components/WalletMenu';
+import { PublicNav } from '@/components/PublicNav';
 import { WalletConnectError, type WalletConnectErrorData } from '@/components/WalletConnectError';
 import { categorizeWalletError } from '@/lib/walletErrors';
+import { API_URL } from '@/lib/api';
 import { HugeiconsIcon } from '@hugeicons/react';
 import type { IconSvgElement } from '@hugeicons/react';
 import {
@@ -109,8 +110,7 @@ export default function Home() {
   useEffect(() => {
     const fetchStats = async () => {
       try {
-        const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
-        const res = await fetch(`${apiUrl}/api/activity/overview`);
+        const res = await fetch(`${API_URL}/api/activity/overview`);
         if (res.ok) {
           const data = await res.json();
           const totalCreators = data.totalCreators || data.users?.length || 35;
@@ -143,41 +143,18 @@ export default function Home() {
   return (
     <div className="min-h-screen bg-background">
       {/* Navigation */}
-      <nav
-        aria-label="Main Navigation"
-        style={{ top: 'var(--offline-banner-h, 0px)' }}
-        className="sticky w-full z-50 bg-background border-b-4 border-ink"
-      >
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex justify-between items-center gap-4">
-          <div className="text-xl sm:text-2xl font-extrabold text-ink shrink-0 tracking-tight">
-            SupportMe
-          </div>
-          <div className="hidden sm:flex items-center gap-6">
-            <a href="#features" className="font-bold text-ink hover:text-primary transition">Features</a>
-            <a href="#how-it-works" className="font-bold text-ink hover:text-primary transition">How it Works</a>
-            <Link href="/discover" className="font-bold text-ink hover:text-primary transition">Discover</Link>
-            <Link href="/leaderboard" className="font-bold text-ink hover:text-primary transition">Leaderboard</Link>
-            {user && (
-              <Link href="/app" className="font-bold text-ink hover:text-primary transition">
-                App
-              </Link>
-            )}
-          </div>
-          <div className="flex items-center gap-4 shrink-0">
-            {user ? (
-              <WalletMenu />
-            ) : (
-              <button
-                onClick={handleConnectWallet}
-                disabled={connecting}
-                className="btn-brutal btn-brutal-primary text-sm sm:text-base"
-              >
-                {connecting ? 'Connecting...' : 'Connect Wallet'}
-              </button>
-            )}
-          </div>
-        </div>
-      </nav>
+      <PublicNav
+        showTestnetBadge={false}
+        connectAction={
+          <button
+            onClick={handleConnectWallet}
+            disabled={connecting}
+            className="btn-brutal btn-brutal-primary text-sm sm:text-base"
+          >
+            {connecting ? 'Connecting...' : 'Connect Wallet'}
+          </button>
+        }
+       />
 
       <div className="w-full bg-ink text-background text-center py-2 px-4 text-xs sm:text-sm font-bold">
         Running on Stellar Testnet — no real funds are used. This is a demo.

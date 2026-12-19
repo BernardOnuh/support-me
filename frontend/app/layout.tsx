@@ -6,6 +6,7 @@ import { CreatorProvider } from "@/context/CreatorContext";
 import { ThemeProvider } from "@/context/ThemeContext";
 import { AppToaster } from "@/components/AppToaster";
 import { OfflineBanner } from "@/components/OfflineBanner";
+import { SITE_URL as baseUrl } from "@/lib/site";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -22,8 +23,6 @@ const spaceGrotesk = Space_Grotesk({
   subsets: ["latin"],
   weight: ["300", "400", "500", "600", "700"],
 });
-
-const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://support-mee.vercel.app';
 
 export const metadata: Metadata = {
   metadataBase: new URL(baseUrl),

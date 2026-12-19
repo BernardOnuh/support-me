@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 
 export const metadata: Metadata = {
-  title: 'Donation receipt | SupportMe',
+  title: 'Donation receipt',
   // Receipts carry transaction details that are only meaningful when
   // verified, and an unverified receipt URL is trivially forgeable — keep
   // every receipt out of search indexes (#448).

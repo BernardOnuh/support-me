@@ -1,4 +1,5 @@
 import type { MetadataRoute } from 'next';
+import { SITE_URL as baseUrl } from '@/lib/site';
 
 // A fixed lastmod for static pages keeps the sitemap stable across requests
 // instead of changing on every render. Kept in sync with the backend sitemap's
@@ -6,8 +7,6 @@ import type { MetadataRoute } from 'next';
 const STATIC_LAST_MODIFIED = new Date('2026-09-01T00:00:00.000Z');
 
 export default function sitemap(): MetadataRoute.Sitemap {
-  const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://support-mee.vercel.app';
-
   return [
     {
       url: `${baseUrl}/`,

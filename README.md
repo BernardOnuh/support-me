@@ -142,64 +142,38 @@ only reachable through the `donation` contract's cross-contract calls.
 
 ## Project Structure
 
+See [`docs/README.md`](docs/README.md) for the full documentation index and
+[`docs/architecture.md`](docs/architecture.md) for the component/data-flow
+overview.
+
 ```
 .
-├── .github/
-│   └── workflows/
-│       └── ci.yml              # CI: contracts (cargo), backend (jest), frontend (vitest)
-├── contracts/                   # Soroban smart contracts (Rust)
-│   ├── donation/                # Settles donations, records on-chain, cross-calls the registry
-│   ├── creator-registry/        # Owns creator profile state and lifetime totals
-│   └── common/                  # Shared types between contracts
-├── backend/                    # Express API and Prisma schema
-│   ├── prisma/
-│   │   └── schema.prisma       # Database models
-│   ├── src/
-│   │   ├── routes/
-│   │   │   ├── auth.ts         # Authentication endpoints
-│   │   │   ├── creators.ts     # Creator profile endpoints
-│   │   │   ├── donations.ts    # Donation tracking endpoints
-│   │   │   └── events.ts       # SSE stream of on-chain donation events
-│   │   ├── services/
-│   │   │   ├── sorobanEventListener.ts  # Polls Soroban RPC for donation events
-│   │   │   └── eventBus.ts     # In-process pub/sub bridging listener → SSE route
-│   │   ├── middleware/
-│   │   │   ├── auth.ts         # JWT authentication middleware
-│   │   │   ├── validate.ts     # Zod request validation
-│   │   │   └── errorHandler.ts # Centralized error handling
-│   │   ├── schemas/             # Zod request schemas
-│   │   ├── errors/              # Typed application error classes
-│   │   ├── __tests__/           # Jest + Supertest test suite
-│   │   ├── app.ts              # Express app setup
-│   │   ├── server.ts           # Server entry point
-│   │   └── prisma.ts           # Prisma client
-│   └── package.json
-├── frontend/                   # Next.js application
-│   ├── app/
-│   │   ├── auth/               # Authentication pages
-│   │   │   └── username/       # Username creation after first wallet sign-in
-│   │   ├── dashboard/          # Creator dashboard (SSE-updated, with tests)
-│   │   ├── settings/           # Profile and wallet settings
-│   │   ├── [username]/         # Dynamic creator profile pages (SSE-updated)
-│   │   ├── donate/             # Redirect page
-│   │   ├── error.tsx           # Root error boundary
-│   │   ├── layout.tsx          # Root layout with AuthProvider
-│   │   ├── page.jsx            # Landing page
-│   │   └── globals.css
-│   ├── components/             # Reusable React components (incl. Skeleton, tested)
-│   ├── context/
-│   │   └── AuthContext.tsx     # Global auth state (tested)
-│   ├── lib/
-│   │   ├── wallet.js           # Multi-wallet connection (Stellar Wallets Kit)
-│   │   └── contract.js         # Soroban donation contract calls
-│   ├── vitest.config.ts        # Vitest + React Testing Library setup
-│   └── package.json
-├── docs/                       # Project documentation (index: docs/README.md)
-├── PRD(v2).md                  # Product requirements
-├── CONTRIBUTING.md             # Contribution guide
+├── .github/                         # GitHub configuration
+│   ├── ISSUE_TEMPLATE/              # Bug, feature, security, and config for the chooser
+│   ├── workflows/                   # CI (ci.yml) and testnet-integration (testnet-integration.yml)
+│   └── dependabot.yml               # Weekly dependency updates
+├── anchor/                          # Self-hosted SEP-24 test anchor for fiat cash-out (docker-compose)
+├── backend/                         # Express API, Prisma schema, services, and tests
+├── contracts/                       # Soroban smart contracts (Cargo workspace)
+│   ├── donation/                    # Recurring donations and settlement
+│   ├── creator-registry/            # Creator profile state and lifetime totals
+│   └── common/                      # Shared contract types
+├── deployments/                     # Deploy metadata (testnet addresses, etc.)
+├── docs/                            # Architecture, API, security, design, and runbooks
+├── frontend/                        # Next.js application
+│   ├── app/                         # Public pages (dashboard, discover, leaderboard, admin, etc.)
+│   ├── components/                  # Shared React components
+│   ├── context/                     # Auth, theme, creator contexts
+│   ├── lib/                         # Wallet/contract helpers
+│   └── messages/                    # i18n translation files
+├── scripts/                         # Repo checks (env drift, i18n, contract drift) and deploys
+├── testnet-integration/             # End-to-end testnet integration runner
+├── CONTRIBUTING.md                  # Contribution guide
+├── PRD(v2).md                       # Product requirements
+├── SECURITY.md                      # Security policy and reporting
+├── TESTING.md                       # Local and CI test commands
 └── README.md
 ```
-
 ## User Flows
 
 ### Creator Flow
@@ -642,13 +616,15 @@ npm run test:e2e
 
 ## CI/CD
 
-[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs independent jobs on every push and pull request to `main`, tied together by a single required `test-all` status check:
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs independent jobs on every push to `main` and every pull request (the `pull_request` trigger has no branch filter), tied together by a single required `test-all` status check:
 
 - **Check .env.example drift**: Verifies `frontend/.env.example` and `backend/.env.example` reference
   the same shared contract IDs.
-- **Contracts**: `cargo fmt --all -- --check`, `cargo test --workspace` for all three crates,
-  `cargo clippy --workspace --all-targets -- -D warnings`, then a release build to
-  `wasm32v1-none` to confirm both contracts still compile to WASM.
+- **Check docs index**: Verifies that every Markdown file under `docs/` is linked from `docs/README.md`.
+- **Contracts**: installs Rust 1.92.0 from `rust-toolchain.toml`, runs `cargo fmt --all -- --check`,
+  `cargo test --workspace --locked`, `cargo clippy --workspace --all-targets --locked -- -D warnings`,
+  builds with `stellar contract build --optimize --locked`, enforces a 65,536-byte limit on each
+  WASM file, then runs `cargo +stable audit`.
 - **Backend**: `npm run lint` (ESLint, flat config), `npm run build` (Prisma client generation + `tsc`),
   applies migrations against a real Postgres service container, checks for migration/schema drift,
   seeds demo data twice to smoke-test seed idempotency, then runs `npm test` (mocked-Prisma Jest
@@ -660,10 +636,13 @@ npm run test:e2e
 - **Dependency Review**: On pull requests, GitHub's Dependency Review Action fails the check if the
   dependency changes in that PR introduce a new high-severity (or above) vulnerability; it does not
   re-flag vulnerabilities that already exist in `main`'s dependency tree.
-- **Type Drift**: Verifies that changes to shared contract types (`contracts/common/src/lib.rs`) are accompanied by frontend TypeScript updates.
+- **Type Drift**: Runs `scripts/check-contract-types.mjs` to verify that contract event structs
+  match `docs/architecture/contract-events.md` and their off-chain mirrors.
 - **All tests passed**: A single job depending on all the above to provide a unified 'all green' status for branch protection.
   The backend job does use a live Postgres service container (for migrations and integration tests),
   but no job requires real secrets — all credentials are the service container's local defaults.
+
+See [`TESTING.md`](TESTING.md) for the local commands that mirror each job.
 
 [`.github/dependabot.yml`](.github/dependabot.yml) opens weekly update pull requests for npm in
 `frontend/` and `backend/`, the root Cargo workspace, and the GitHub Actions workflows themselves;

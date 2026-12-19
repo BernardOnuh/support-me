@@ -347,6 +347,26 @@ describe('CreatorProfileClient', () => {
     expect(page).toHaveClass('py-4');
   });
 
+  it('renders with defaults when the API sends a font, layout or color it does not know (#711)', async () => {
+    mockFetchSequence({
+      '/api/creators/alice': {
+        ...baseCreator,
+        theme: { backgroundColor: 'not-a-color', accentColor: '#b42318', font: 'comic-sans', layout: 'masonry' },
+      },
+      '/api/goals/alice': { items: [] },
+    });
+
+    await renderProfile('alice');
+
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Alice' })).toBeInTheDocument());
+    const page = screen.getByRole('heading', { name: 'Alice' }).closest<HTMLElement>('.min-h-screen')!;
+    // Unknown layout -> default layout; invalid color -> default background;
+    // the valid accent is kept.
+    expect(page).toHaveClass('py-10');
+    expect(page.style.getPropertyValue('--background')).toBe('#fdfcf7');
+    expect(page.style.getPropertyValue('--primary')).toBe('#b42318');
+  });
+
   it('keeps the default design untouched when the creator has no theme', async () => {
     mockFetchSequence({
       '/api/creators/alice': baseCreator,

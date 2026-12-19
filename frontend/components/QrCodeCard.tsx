@@ -4,8 +4,7 @@ import { useRef } from 'react';
 import { QRCodeCanvas, QRCodeSVG } from 'qrcode.react';
 import { notify } from '@/lib/notify';
 import { downloadBlob } from '@/lib/download';
-
-const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://support-mee.vercel.app';
+import { SITE_URL } from '@/lib/site';
 
 interface QrCodeCardCreator {
   username: string;

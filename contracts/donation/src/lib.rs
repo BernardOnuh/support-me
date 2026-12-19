@@ -460,8 +460,12 @@ impl DonationContract {
         if !Self::is_admin(env.clone(), admin) {
             soroban_sdk::panic_with_error!(&env, DonationError::Unauthorized);
         }
-        env.storage().instance().set(&PAUSED_KEY, &true);
         extend_instance_ttl(&env);
+        if Self::is_paused(env.clone()) {
+            // Already paused: no-op, and no second event for indexers to churn on.
+            return;
+        }
+        env.storage().instance().set(&PAUSED_KEY, &true);
         PauseChangedEvent { paused: true }.publish(&env);
     }
 
@@ -484,9 +488,17 @@ impl DonationContract {
             .get(&TIMELOCK_DELAY_KEY)
             .unwrap_or(0);
         let now = env.ledger().timestamp();
-        let eta = match now.checked_add(timelock) {
-            Some(t) => t,
-            None => soroban_sdk::panic_with_error!(&env, DonationError::Overflow),
+        // Unpause may execute as soon as the approval threshold is met: one compromised
+        // or mistaken admin can halt the contract instantly via emergency_pause, so the
+        // rest of the admin set must be able to recover without waiting out the full
+        // timelock. The threshold check in execute_admin_action still applies in full.
+        let eta = if matches!(action, AdminAction::Unpause) {
+            now
+        } else {
+            match now.checked_add(timelock) {
+                Some(t) => t,
+                None => soroban_sdk::panic_with_error!(&env, DonationError::Overflow),
+            }
         };
         let expires_at = match now.checked_add(ADMIN_PROPOSAL_TTL_SECONDS) {
             Some(t) => t,
@@ -3966,6 +3978,55 @@ mod tests {
         client.execute_admin_action(&admin, &prop_id);
         assert!(client.get_proposal(&prop_id).unwrap().executed);
         assert!(client.is_paused());
+    }
+
+    #[test]
+    fn test_unpause_skips_timelock_but_still_requires_threshold() {
+        let env = Env::default();
+        env.mock_all_auths_allowing_non_root_auth();
+
+        let admin1 = Address::generate(&env);
+        let admin2 = Address::generate(&env);
+        let admins = soroban_sdk::vec![&env, admin1.clone(), admin2.clone()];
+        // 2-of-2 threshold with a multi-day timelock.
+        let (client, _) = deploy_pair(&env, admins, 2, 3 * 24 * 60 * 60);
+
+        client.emergency_pause(&admin1);
+        assert!(client.is_paused());
+
+        let prop_id = client.propose_admin_action(&admin1, &AdminAction::Unpause);
+        let proposal = client.get_proposal(&prop_id).unwrap();
+        // eta == created_at: Unpause does not wait out the timelock.
+        assert_eq!(proposal.eta, proposal.created_at);
+
+        // A single admin cannot unpause alone: threshold (2) is not yet met.
+        assert_eq!(
+            client.try_execute_admin_action(&admin1, &prop_id),
+            Err(Ok(DonationError::Unauthorized.into()))
+        );
+        assert!(client.is_paused());
+
+        // Second approval reaches the threshold; execution succeeds immediately
+        // even though the ledger timestamp has not advanced at all.
+        client.approve_admin_action(&admin2, &prop_id);
+        client.execute_admin_action(&admin1, &prop_id);
+        assert!(!client.is_paused());
+    }
+
+    #[test]
+    fn test_emergency_pause_is_idempotent_no_duplicate_event() {
+        let env = Env::default();
+        env.mock_all_auths_allowing_non_root_auth();
+        let (admin, donation_client, _registry_client) = setup(&env);
+
+        donation_client.emergency_pause(&admin);
+        assert!(donation_client.is_paused());
+        let events_after_first_pause = env.events().all().len();
+
+        // Pausing an already-paused contract is a no-op: no second event.
+        donation_client.emergency_pause(&admin);
+        assert!(donation_client.is_paused());
+        assert_eq!(env.events().all().len(), events_after_first_pause);
     }
 
     #[test]

@@ -20,20 +20,28 @@ A published contract security review is available at
 It is a point-in-time review, not a substitute for reporting a newly
 discovered issue.
 
+## Supported versions
+
+Security fixes are applied to the current `main` branch and the active
+production deployment of this repository. Older commits, forks, and
+undeployed snapshots are not supported.
+
 ## Reporting a Vulnerability
 
 **Do not open a public GitHub issue for a security vulnerability.**
 
-Please use
-[GitHub's private vulnerability reporting](https://github.com/ssupportme/support-me/security/advisories/new)
+Primary channel:
+[GitHub private vulnerability reporting](https://github.com/ssupportme/support-me/security/advisories/new)
 for this repository. This opens a private draft security advisory visible
 only to you and the maintainers, where you can describe the issue, its
 impact, and reproduction steps without disclosing it publicly.
 
-If you are unable to use private vulnerability reporting for any reason,
-open a minimal public issue stating only that you have a security report to
-make, with no technical detail, and a maintainer will follow up to arrange a
-private channel.
+If you cannot use private vulnerability reporting, open a public issue
+using the "Security report (private)" issue template
+(`.github/ISSUE_TEMPLATE/security_report.md`). That template explicitly
+instructs reporters not to include vulnerability details; it only collects a
+non-sensitive contact method. Do not include vulnerability details, proof of
+concept code, affected secrets, or reproduction steps in a public issue.
 
 ## What to Include
 

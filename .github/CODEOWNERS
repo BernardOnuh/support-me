@@ -1,15 +1,30 @@
-# CODEOWNERS routes review requests automatically. Update the usernames
-# below to the actual maintainers responsible for each area; a maintainer
-# with write access must be listed for GitHub to request their review.
+# CODEOWNERS routes review requests automatically to the maintainers
+# responsible for each area. Every rule lists at least two owners so a pull
+# request opened by one owner still gets a required review from the other.
 #
 # See https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners
 
 # Smart contracts: highest-risk surface (fund handling, auth, subscriptions).
-/contracts/                      @themancalledemma
+/contracts/                       @themancalledemma @ssupportme
 
 # Backend auth and security-sensitive middleware.
-/backend/src/middleware/         @themancalledemma
-/backend/src/routes/auth.ts      @themancalledemma
+/backend/src/middleware/          @themancalledemma @ssupportme
+/backend/src/routes/auth.ts       @themancalledemma @ssupportme
 
-# CI/CD and repo-level configuration.
-/.github/                        @themancalledemma
+# Database schema and migrations.
+/backend/prisma/                  @themancalledemma @ssupportme
+
+# Frontend wallet, contract signing, API and auth state.
+/frontend/lib/contract.ts         @themancalledemma @ssupportme
+/frontend/lib/wallet.ts           @themancalledemma @ssupportme
+/frontend/lib/api.ts              @themancalledemma @ssupportme
+/frontend/context/AuthContext.tsx @themancalledemma @ssupportme
+
+# CI/CD, deployments and repo-level configuration.
+/.github/                         @themancalledemma @ssupportme
+/deployments/                     @themancalledemma @ssupportme
+/vercel.json                      @themancalledemma @ssupportme
+
+# Documentation and security policy.
+/docs/                            @themancalledemma @ssupportme
+/SECURITY.md                      @themancalledemma @ssupportme

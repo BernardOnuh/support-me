@@ -135,4 +135,6 @@ stellar contract invoke \
 ```
 
 ### Unpausing the Contract
-Resuming operations requires the full multi-sig proposal and execution flow (`propose_admin_action` with `"Unpause"`).
+Resuming operations requires the full multi-sig proposal and execution flow (`propose_admin_action` with `"Unpause"`), but **`Unpause` proposals skip the timelock delay**: their `eta` is set to the proposal's creation time, so execution only waits on reaching the approval `threshold`, not on `timelock_delay`. This is intentional asymmetry: `emergency_pause` lets a single admin halt the contract instantly, so the rest of the admin set must be able to recover just as fast once enough of them agree, rather than being locked out for the full timelock by one compromised or mistaken key. A single admin still cannot unpause alone — the threshold check in `execute_admin_action` applies to `Unpause` exactly as it does to every other action.
+
+Calling `emergency_pause` while the contract is already paused is a no-op: it does not re-set `PAUSED_KEY` and does not publish a second `PauseChangedEvent`, so indexers don't see duplicate pause events for repeated calls.

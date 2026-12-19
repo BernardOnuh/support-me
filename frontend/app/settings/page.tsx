@@ -22,6 +22,7 @@ import { ThemeEditor } from '@/components/ThemeEditor';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { explorerAccountUrl } from '@/lib/stellarNetwork';
 import { formatAmount } from '@/lib/format';
+import { normalizeTheme } from '@/lib/theme';
 
 interface Goal {
   id: number;
@@ -865,7 +866,7 @@ export default function SettingsPage() {
               username={creator.username}
               displayName={creator.displayName || creator.username}
               token={token}
-              initialTheme={creator.theme ?? null}
+              initialTheme={normalizeTheme(creator.theme)}
               onDirtyChange={setThemeDirty}
             />
 

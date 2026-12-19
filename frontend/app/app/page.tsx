@@ -20,14 +20,13 @@ import { formatUsd } from '@/lib/prices';
 import { availableAssetCodes, getAsset } from '@/lib/assets';
 import { ShareModal } from '@/components/ShareModal';
 import { fundWithFriendbot } from '@/lib/contract';
-import { horizonServer } from '@/lib/stellarNetwork';
+import { formatBalance, loadBalances as loadBalancesFor, type Balances } from '@/lib/balances';
 
 
 export const BALANCE_HIDDEN_STORAGE_KEY = 'balance_hidden';
 
 // The balance we hold per asset code, as a Horizon-precision string. `null`
 // means "not loaded / no trustline" and renders as a dash.
-type Balances = Record<string, string | null>;
 
 export default function AppHubPage() {
   const { user } = useAuth();
@@ -82,13 +81,11 @@ export default function AppHubPage() {
     }
     setBalancesLoading(true);
     try {
-      const account = await horizonServer.loadAccount(walletAddress);
+      const next = await loadBalancesFor(
+        walletAddress,
+        assetCodes.map((code) => ({ code, match: getAsset(code).balanceMatcher })),
+      );
       setIsUnfunded(false);
-      const next: Balances = {};
-      for (const code of assetCodes) {
-        const match = account.balances.find(getAsset(code).balanceMatcher);
-        next[code] = match ? String(Math.round(parseFloat((match as { balance?: string }).balance || '0'))) : null;
-      }
       setBalances(next);
     } catch (err) {
       // Detect 404 / not found errors which indicate an unfunded account
@@ -249,7 +246,7 @@ export default function AppHubPage() {
                   return (
                     <div key={code} className="flex items-baseline gap-3">
                       <span className="text-2xl sm:text-3xl font-extrabold text-ink tabular-nums">
-                        {isUnfunded ? 'Not funded' : (bal != null ? Number(bal).toLocaleString() : '—')}
+                        {isUnfunded ? 'Not funded' : formatBalance(bal)}
                       </span>
                       <span className="text-base font-bold text-ink/70">{code}</span>
                       {usd ? (

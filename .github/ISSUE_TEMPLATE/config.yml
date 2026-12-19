@@ -1,5 +1,8 @@
 blank_issues_enabled: false
 contact_links:
+  - name: Report a security vulnerability (private)
+    url: https://github.com/ssupportme/support-me/security/advisories/new
+    about: Use GitHub private vulnerability reporting. Do not open a public issue for security reports.
   - name: Support and troubleshooting
     url: https://github.com/ssupportme/support-me/blob/main/docs/testnet-troubleshooting.md
     about: Read the documentation and troubleshooting guide for help using SupportMe.

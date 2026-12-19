@@ -10,8 +10,7 @@ import {
 import { notify } from '@/lib/notify';
 import { QrCodeCard } from '@/components/QrCodeCard';
 import { useFocusTrap } from '@/lib/useFocusTrap';
-
-const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://support-mee.vercel.app';
+import { SITE_URL } from '@/lib/site';
 
 export interface ShareModalCreator {
   username: string;

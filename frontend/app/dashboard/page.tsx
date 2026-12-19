@@ -142,6 +142,18 @@ export default function DashboardPage() {
   const [exportProgress, setExportProgress] = useState<number | null>(null);
   const exportAbortRef = useRef<AbortController | null>(null);
 
+  // Abort any in-flight export when the page is left, so the loop stops making
+  // requests and never triggers a download for a page the user is no longer on.
+  useEffect(() => {
+    return () => {
+      exportAbortRef.current?.abort();
+    };
+  }, []);
+
+  const cancelExportDonationsCsv = () => {
+    exportAbortRef.current?.abort();
+  };
+
   // Exports the creator's full donation history (not just the pages loaded on
   // screen) by walking every page of the API, then downloads it as a CSV.
   // Capped at 200 pages x 100 rows (the latest 20,000 donations); the user is
@@ -169,10 +181,12 @@ export default function DashboardPage() {
         if (!response.ok) throw new Error('The server returned an error. Please try again.');
         const data = await response.json();
         all.push(...((Array.isArray(data) ? data : data.items) || []));
+        if (controller.signal.aborted) return;
         setExportProgress(page);
         if (Array.isArray(data) || !data.pagination || page >= data.pagination.totalPages) break;
         if (page === maxPages) truncated = true;
       }
+      if (controller.signal.aborted) return;
       downloadCsv(donationsCsvFilename(creator.username), donationsToCsv(all));
       if (truncated) {
         notify.error('Export truncated', `Exported the latest 20,000 donations (${all.length} rows). Older donations were not included.`);
@@ -180,10 +194,12 @@ export default function DashboardPage() {
         notify.success(`Exported ${all.length} donation${all.length === 1 ? '' : 's'}`);
       }
     } catch (err) {
-      if ((err as Error).name === 'AbortError') return;
+      if ((err as Error).name === 'AbortError' || controller.signal.aborted) return;
       notify.error('Could not export donations', err);
     } finally {
-      exportAbortRef.current = null;
+      if (exportAbortRef.current === controller) {
+        exportAbortRef.current = null;
+      }
       setExporting(false);
       setExportProgress(null);
     }
@@ -535,14 +551,24 @@ export default function DashboardPage() {
                   </span>
                 )}
               </div>
-              <button
-                type="button"
-                onClick={exportDonationsCsv}
-                disabled={exporting || donations.length === 0}
-                className="btn-brutal btn-brutal-white px-3 py-1.5 text-xs"
-              >
-                {exporting ? 'Exporting…' : 'Export CSV'}
-              </button>
+              {exporting ? (
+                <button
+                  type="button"
+                  onClick={cancelExportDonationsCsv}
+                  className="btn-brutal btn-brutal-white px-3 py-1.5 text-xs"
+                >
+                  Cancel export{exportProgress ? ` (page ${exportProgress})` : ''}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={exportDonationsCsv}
+                  disabled={donations.length === 0}
+                  className="btn-brutal btn-brutal-white px-3 py-1.5 text-xs"
+                >
+                  Export CSV
+                </button>
+              )}
             </div>
             {activity.length === 0 ? (
               <p className="text-muted font-medium text-center py-6">

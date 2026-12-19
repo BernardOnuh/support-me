@@ -16,6 +16,7 @@ jobs:
   env-example-drift:
     name: Check .env.example drift
     runs-on: ubuntu-latest
+    timeout-minutes: 5  # #731: node script only
     steps:
       - uses: actions/checkout@v4
       - name: Compare shared contract IDs across frontend/.env.example and backend/.env.example
@@ -24,6 +25,7 @@ jobs:
   contracts:
     name: Contracts (Rust/Soroban)
     runs-on: ubuntu-latest
+    timeout-minutes: 25  # #731: build + tests + `cargo install cargo-audit` from source
     steps:
       - uses: actions/checkout@v4
 
@@ -83,6 +85,7 @@ jobs:
   backend:
     name: Backend (Node/Express)
     runs-on: ubuntu-latest
+    timeout-minutes: 15  # #731
     defaults:
       run:
         working-directory: backend
@@ -148,6 +151,7 @@ jobs:
   frontend:
     name: Frontend (Next.js)
     runs-on: ubuntu-latest
+    timeout-minutes: 15  # #731
     defaults:
       run:
         working-directory: frontend
@@ -185,6 +189,7 @@ jobs:
   e2e:
     name: Frontend E2E (Playwright)
     runs-on: ubuntu-latest
+    timeout-minutes: 20  # #731: starts `next dev` plus a fixture server for Playwright
     defaults:
       run:
         working-directory: frontend
@@ -221,6 +226,7 @@ jobs:
   dependency-review:
     name: Dependency Review
     runs-on: ubuntu-latest
+    timeout-minutes: 10  # #731
     # Diffs the base and head refs' dependency manifests, so it only has
     # something to compare on a pull request (a push to main has no "before"
     # side to diff in that sense here).
@@ -241,6 +247,7 @@ jobs:
   type-drift:
     name: Check Type Drift
     runs-on: ubuntu-latest
+    timeout-minutes: 5  # #731: node script only
     steps:
       - uses: actions/checkout@v4
       - name: Check contract event types match their off-chain mirrors
@@ -249,6 +256,7 @@ jobs:
   test-all:
     name: All tests passed
     runs-on: ubuntu-latest
+    timeout-minutes: 5  # #731: aggregate gate; only inspects `needs`
     # dependency-review only runs on pull_request (see its own `if:` above),
     # so on a push to main it reports "skipped" rather than succeeding; allow
     # that specific outcome through rather than blocking test-all on it.

@@ -336,4 +336,18 @@ describe('AppHubPage', () => {
       );
     });
   });
+
+  it('shows a fractional wallet balance instead of rounding it to a whole unit (#713)', async () => {
+    mockLoadAccount.mockResolvedValue({
+      balances: [{ asset_type: 'native', balance: '0.4000000' }],
+    });
+
+    render(<AppHubPage />);
+
+    // Balances are masked until the creator chooses to show them.
+    fireEvent.click(await screen.findByRole('button', { name: 'Show balance' }));
+
+    await waitFor(() => expect(screen.getByText('0.4')).toBeInTheDocument());
+    expect(screen.queryByText('0')).not.toBeInTheDocument();
+  });
 });

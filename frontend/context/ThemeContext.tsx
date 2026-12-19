@@ -5,9 +5,11 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useState,
   ReactNode,
 } from 'react';
+import { safeStorage } from '@/lib/safeStorage';
 
 export type Theme = 'light' | 'dark' | 'system';
 export type ResolvedTheme = 'light' | 'dark';
@@ -34,7 +36,7 @@ const ThemeContext = createContext<ThemeContextType>({
 
 function readStoredTheme(): Theme {
   if (typeof window === 'undefined') return 'system';
-  const stored = window.localStorage.getItem(STORAGE_KEY);
+  const stored = safeStorage.get(STORAGE_KEY);
   return stored === 'light' || stored === 'dark' ? stored : 'system';
 }
 
@@ -73,13 +75,18 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   }, [theme, resolvedTheme]);
 
   const setTheme = useCallback((next: Theme) => {
-    window.localStorage.setItem(STORAGE_KEY, next);
+    safeStorage.set(STORAGE_KEY, next);
     setThemeState(next);
     setResolvedTheme(next === 'system' ? systemTheme() : next);
   }, []);
 
+  const value = useMemo(
+    () => ({ theme, resolvedTheme, setTheme }),
+    [theme, resolvedTheme, setTheme],
+  );
+
   return (
-    <ThemeContext.Provider value={{ theme, resolvedTheme, setTheme }}>
+    <ThemeContext.Provider value={value}>
       {children}
     </ThemeContext.Provider>
   );
