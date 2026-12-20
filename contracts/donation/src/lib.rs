@@ -3974,6 +3974,81 @@ mod tests {
     }
 
     #[test]
+    fn test_readded_admin_approval_does_not_revive_old_vote() {
+        let env = Env::default();
+        env.mock_all_auths();
+
+        let admin1 = Address::generate(&env);
+        let admin2 = Address::generate(&env);
+        let admin3 = Address::generate(&env);
+        let admins = soroban_sdk::vec![&env, admin1.clone(), admin2.clone(), admin3.clone()];
+        let (client, _) = deploy_pair(&env, admins, 2, 0);
+
+        // prop0 has approvals from admin1 (proposer) and admin3.
+        let prop0 = client.propose_admin_action(&admin1, &AdminAction::Pause);
+        client.approve_admin_action(&admin3, &prop0);
+
+        // Remove admin3.
+        let remove = client.propose_admin_action(&admin1, &AdminAction::RemoveAdmin(admin3.clone()));
+        client.approve_admin_action(&admin2, &remove);
+        client.execute_admin_action(&admin1, &remove);
+        assert!(!client.is_admin(&admin3));
+
+        // Re-add admin3.
+        let readd = client.propose_admin_action(&admin1, &AdminAction::AddAdmin(admin3.clone()));
+        client.approve_admin_action(&admin2, &readd);
+        client.execute_admin_action(&admin1, &readd);
+        assert!(client.is_admin(&admin3));
+
+        // admin3's old approval no longer counts, so prop0 has only one vote.
+        assert_eq!(
+            client.try_execute_admin_action(&admin1, &prop0),
+            Err(Ok(DonationError::Unauthorized.into()))
+        );
+
+        // A fresh approval from admin3 reaches the threshold.
+        client.approve_admin_action(&admin3, &prop0);
+        client.execute_admin_action(&admin1, &prop0);
+        assert!(client.get_proposal(&prop0).unwrap().executed);
+    }
+
+    #[test]
+    fn test_readded_admin_cancel_request_does_not_revive_old_vote() {
+        let env = Env::default();
+        env.mock_all_auths();
+
+        let admin1 = Address::generate(&env);
+        let admin2 = Address::generate(&env);
+        let admin3 = Address::generate(&env);
+        let admins = soroban_sdk::vec![&env, admin1.clone(), admin2.clone(), admin3.clone()];
+        let (client, _) = deploy_pair(&env, admins, 2, 0);
+
+        let target = Address::generate(&env);
+        let prop =
+            client.propose_admin_action(&admin1, &AdminAction::SetDonationContract(target));
+
+        // admin3 requests cancellation (1 < threshold 2).
+        client.cancel_admin_action(&admin3, &prop);
+        assert!(!client.get_proposal(&prop).unwrap().cancelled);
+
+        // Remove and re-add admin3.
+        let remove = client.propose_admin_action(&admin1, &AdminAction::RemoveAdmin(admin3.clone()));
+        client.approve_admin_action(&admin2, &remove);
+        client.execute_admin_action(&admin1, &remove);
+        let readd = client.propose_admin_action(&admin1, &AdminAction::AddAdmin(admin3.clone()));
+        client.approve_admin_action(&admin2, &readd);
+        client.execute_admin_action(&admin1, &readd);
+
+        // admin2's request plus admin3's stale request must not reach the threshold.
+        client.cancel_admin_action(&admin2, &prop);
+        assert!(!client.get_proposal(&prop).unwrap().cancelled);
+
+        // A fresh request from admin3 reaches the threshold.
+        client.cancel_admin_action(&admin3, &prop);
+        assert!(client.get_proposal(&prop).unwrap().cancelled);
+    }
+
+    #[test]
     fn test_cancelled_proposal_returns_specific_error() {
         let env = Env::default();
         env.mock_all_auths();

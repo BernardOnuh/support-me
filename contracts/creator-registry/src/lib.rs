@@ -2047,6 +2047,81 @@ mod tests {
     }
 
     #[test]
+    fn test_readded_admin_approval_does_not_revive_old_vote() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let (client, admins) = deploy_with_admins(&env, 3, 2);
+        let admin1 = admins.get(0).unwrap();
+        let admin2 = admins.get(1).unwrap();
+        let admin3 = admins.get(2).unwrap();
+
+        // prop0 has approvals from admin1 (proposer) and admin3.
+        let prop0 = client.propose_admin_action(
+            &admin1,
+            &AdminAction::SetDonationContract(Address::generate(&env)),
+        );
+        client.approve_admin_action(&admin3, &prop0);
+
+        // Remove admin3.
+        let remove = client.propose_admin_action(&admin1, &AdminAction::RemoveAdmin(admin3.clone()));
+        client.approve_admin_action(&admin2, &remove);
+        client.execute_admin_action(&admin1, &remove);
+        assert!(!client.is_admin(&admin3));
+
+        // Re-add admin3.
+        let readd = client.propose_admin_action(&admin1, &AdminAction::AddAdmin(admin3.clone()));
+        client.approve_admin_action(&admin2, &readd);
+        client.execute_admin_action(&admin1, &readd);
+        assert!(client.is_admin(&admin3));
+
+        // admin3's old approval no longer counts, so prop0 has only one vote.
+        assert_eq!(
+            client.try_execute_admin_action(&admin1, &prop0),
+            Err(Ok(RegistryError::Unauthorized.into()))
+        );
+
+        // A fresh approval from admin3 reaches the threshold.
+        client.approve_admin_action(&admin3, &prop0);
+        client.execute_admin_action(&admin1, &prop0);
+        assert!(client.get_proposal(&prop0).unwrap().executed);
+    }
+
+    #[test]
+    fn test_readded_admin_cancel_request_does_not_revive_old_vote() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let (client, admins) = deploy_with_admins(&env, 3, 2);
+        let admin1 = admins.get(0).unwrap();
+        let admin2 = admins.get(1).unwrap();
+        let admin3 = admins.get(2).unwrap();
+
+        let prop = client.propose_admin_action(
+            &admin1,
+            &AdminAction::SetDonationContract(Address::generate(&env)),
+        );
+
+        // admin3 requests cancellation (1 < threshold 2).
+        client.cancel_admin_action(&admin3, &prop);
+        assert!(!client.get_proposal(&prop).unwrap().cancelled);
+
+        // Remove and re-add admin3.
+        let remove = client.propose_admin_action(&admin1, &AdminAction::RemoveAdmin(admin3.clone()));
+        client.approve_admin_action(&admin2, &remove);
+        client.execute_admin_action(&admin1, &remove);
+        let readd = client.propose_admin_action(&admin1, &AdminAction::AddAdmin(admin3.clone()));
+        client.approve_admin_action(&admin2, &readd);
+        client.execute_admin_action(&admin1, &readd);
+
+        // admin2's request plus admin3's stale request must not reach the threshold.
+        client.cancel_admin_action(&admin2, &prop);
+        assert!(!client.get_proposal(&prop).unwrap().cancelled);
+
+        // A fresh request from admin3 reaches the threshold.
+        client.cancel_admin_action(&admin3, &prop);
+        assert!(client.get_proposal(&prop).unwrap().cancelled);
+    }
+
+    #[test]
     fn test_admin_proposal_extends_persistent_ttl() {
         let env = Env::default();
         env.mock_all_auths();
