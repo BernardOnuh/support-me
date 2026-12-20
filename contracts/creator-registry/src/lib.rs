@@ -1361,12 +1361,14 @@ mod tests {
         env.ledger().with_mut(|li| li.timestamp = 60);
 
         client.execute_admin_action(&admin1, &prop_id);
+        // `Events::all` only exposes events from the last contract invocation,
+        // so assert before the `get_proposal` read refreshes that buffer.
+        assert_eq!(reg_events_by_topic(&env, "donation_chg"), 1);
 
         let prop_after = client.get_proposal(&prop_id).unwrap();
         assert!(prop_after.executed);
 
         // The new donation contract is now the only authorized recorder.
-        assert_eq!(reg_events_by_topic(&env, "donation_chg"), 1);
         client.record_donation(&new_donation, &Address::generate(&env), &10);
     }
 
