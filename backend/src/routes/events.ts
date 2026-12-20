@@ -82,120 +82,152 @@ router.get(
       });
     }
 
-    activeGlobalConnections++;
-    activeIpConnections.set(ip, ipCount + 1);
-
-    const rawCreator = typeof req.query.creator === "string" ? req.query.creator.trim() : undefined;
-
-    let isAuthorized = false;
-    const authHeader = req.headers.authorization?.split(" ")[1];
-    const cookieToken = parseCookie(req.headers.cookie, "token");
-    const token = authHeader || cookieToken;
-
-    let tokenWallet: string | null = null;
-    if (token) {
-      try {
-        const decoded = verifyToken(token);
-        if (!(await isUserDeleted(decoded.id))) {
-          tokenWallet = decoded.walletAddress;
-        }
-      } catch {
-        // Invalid token -> treated as public client
+    // Observe disconnects before the auth lookup yields. Pending requests do
+    // not own a stream slot, and a closed request must never acquire one later.
+    let cleanedUp = false;
+    let acquired = false;
+    let heartbeat: ReturnType<typeof setInterval> | undefined;
+    let removeEventListeners: (() => void) | undefined;
+    const cleanup = (endResponse = true) => {
+      if (cleanedUp) return;
+      cleanedUp = true;
+      if (acquired) {
+        activeGlobalConnections--;
+        const count = activeIpConnections.get(ip) ?? 1;
+        if (count <= 1) activeIpConnections.delete(ip);
+        else activeIpConnections.set(ip, count - 1);
       }
+      clearInterval(heartbeat);
+      removeEventListeners?.();
+      req.off("close", cleanup);
+      res.off("close", cleanup);
+      activeEventStreamClosers.delete(cleanup);
+      if (endResponse) res.end();
+    };
+    activeEventStreamClosers.add(cleanup);
+    req.on("close", cleanup);
+    res.on("close", cleanup);
+
+    try {
+      const rawCreator = typeof req.query.creator === "string" ? req.query.creator.trim() : undefined;
+
+      let isAuthorized = false;
+      const authHeader = req.headers.authorization?.split(" ")[1];
+      const cookieToken = parseCookie(req.headers.cookie, "token");
+      const token = authHeader || cookieToken;
+
+      let tokenWallet: string | null = null;
+      if (token) {
+        try {
+          const decoded = verifyToken(token);
+          if (!(await isUserDeleted(decoded.id))) {
+            tokenWallet = decoded.walletAddress;
+          }
+        } catch {
+          // Invalid tokens or failed account lookups remain public clients.
+        }
+      }
+
+      if (cleanedUp || req.aborted || res.destroyed) {
+        cleanup();
+        return;
+      }
+
+      // Other requests may have filled capacity while this lookup was pending.
+      const currentIpCount = activeIpConnections.get(ip) ?? 0;
+      if (activeGlobalConnections >= maxGlobalConnections || currentIpCount >= maxIpConnections) {
+        res.setHeader("Retry-After", "30");
+        return res.status(429).json({
+          error: "Too many concurrent event connections, please retry later",
+          code: "TOO_MANY_REQUESTS",
+        });
+      }
+
+      const creatorFilter = rawCreator || (tokenWallet ?? undefined);
+      if (tokenWallet && creatorFilter && tokenWallet.toLowerCase() === creatorFilter.toLowerCase()) {
+        isAuthorized = true;
+      }
+
+      res.writeHead(200, {
+        "Content-Type": "text/event-stream",
+        "Cache-Control": "no-cache",
+        Connection: "keep-alive",
+      });
+      res.flushHeaders?.();
+
+      if (cleanedUp || res.destroyed) {
+        cleanup();
+        return;
+      }
+      acquired = true;
+      activeGlobalConnections++;
+      activeIpConnections.set(ip, currentIpCount + 1);
+
+      // Comment ping so proxies/browsers don't time out an idle connection.
+      heartbeat = setInterval(() => res.write(": ping\n\n"), 30000);
+
+      const onDonation = (payload: DonationEvent) => {
+        if (creatorFilter && payload.creator.toLowerCase() !== creatorFilter.toLowerCase()) {
+          return;
+        }
+        // Strip private fields (e.g. memo) on the public stream (#370)
+        if (isAuthorized) {
+          res.write(`event: donation\ndata: ${JSON.stringify(payload)}\n\n`);
+        } else {
+          const { memo: _memo, ...sanitized } = payload;
+          res.write(`event: donation\ndata: ${JSON.stringify(sanitized)}\n\n`);
+        }
+      };
+
+      const onSubCreated = (payload: SubscriptionCreatedEvent) => {
+        if (creatorFilter && payload.creator.toLowerCase() !== creatorFilter.toLowerCase()) {
+          return;
+        }
+        res.write(`event: subscription_created\ndata: ${JSON.stringify(payload)}\n\n`);
+      };
+
+      const onSubCancelled = (payload: SubscriptionCancelledEvent) => {
+        if (
+          creatorFilter &&
+          payload.creator &&
+          payload.creator.toLowerCase() !== creatorFilter.toLowerCase()
+        ) {
+          return;
+        }
+        res.write(`event: subscription_cancelled\ndata: ${JSON.stringify(payload)}\n\n`);
+      };
+
+      const onGoalUpdated = (payload: GoalUpdatedEvent) => {
+        if (creatorFilter && payload.creator.toLowerCase() !== creatorFilter.toLowerCase()) {
+          return;
+        }
+        res.write(`event: goal_updated\ndata: ${JSON.stringify(payload)}\n\n`);
+      };
+
+      const onDonationRecorded = (payload: DonationRecordedEvent) => {
+        if (creatorFilter && payload.creator.toLowerCase() !== creatorFilter.toLowerCase()) {
+          return;
+        }
+        res.write(`event: donation_recorded\ndata: ${JSON.stringify(payload)}\n\n`);
+      };
+
+      removeEventListeners = () => {
+        eventBus.off(DONATION_EVENT, onDonation);
+        eventBus.off(SUBSCRIPTION_CREATED_EVENT, onSubCreated);
+        eventBus.off(SUBSCRIPTION_CANCELLED_EVENT, onSubCancelled);
+        eventBus.off(GOAL_UPDATED_EVENT, onGoalUpdated);
+        eventBus.off(DONATION_RECORDED_EVENT, onDonationRecorded);
+      };
+      eventBus.on(DONATION_EVENT, onDonation);
+      eventBus.on(SUBSCRIPTION_CREATED_EVENT, onSubCreated);
+      eventBus.on(SUBSCRIPTION_CANCELLED_EVENT, onSubCancelled);
+      eventBus.on(GOAL_UPDATED_EVENT, onGoalUpdated);
+      eventBus.on(DONATION_RECORDED_EVENT, onDonationRecorded);
+    } catch (error) {
+      cleanup(false);
+      throw error;
     }
-
-    const creatorFilter = rawCreator || (tokenWallet ?? undefined);
-    if (tokenWallet && creatorFilter && tokenWallet.toLowerCase() === creatorFilter.toLowerCase()) {
-      isAuthorized = true;
-    }
-
-  res.writeHead(200, {
-    "Content-Type": "text/event-stream",
-    "Cache-Control": "no-cache",
-    Connection: "keep-alive",
-  });
-  res.flushHeaders?.();
-
-  // Comment ping so proxies/browsers don't time out an idle connection.
-  const heartbeat = setInterval(() => res.write(": ping\n\n"), 30000);
-
-  const onDonation = (payload: DonationEvent) => {
-    if (creatorFilter && payload.creator.toLowerCase() !== creatorFilter.toLowerCase()) {
-      return;
-    }
-    // Strip private fields (e.g. memo) on the public stream (#370)
-    if (isAuthorized) {
-      res.write(`event: donation\ndata: ${JSON.stringify(payload)}\n\n`);
-    } else {
-      const { memo: _memo, ...sanitized } = payload;
-      res.write(`event: donation\ndata: ${JSON.stringify(sanitized)}\n\n`);
-    }
-  };
-
-  const onSubCreated = (payload: SubscriptionCreatedEvent) => {
-    if (creatorFilter && payload.creator.toLowerCase() !== creatorFilter.toLowerCase()) {
-      return;
-    }
-    res.write(`event: subscription_created\ndata: ${JSON.stringify(payload)}\n\n`);
-  };
-
-  const onSubCancelled = (payload: SubscriptionCancelledEvent) => {
-    if (
-      creatorFilter &&
-      payload.creator &&
-      payload.creator.toLowerCase() !== creatorFilter.toLowerCase()
-    ) {
-      return;
-    }
-    res.write(`event: subscription_cancelled\ndata: ${JSON.stringify(payload)}\n\n`);
-  };
-
-  const onGoalUpdated = (payload: GoalUpdatedEvent) => {
-    if (creatorFilter && payload.creator.toLowerCase() !== creatorFilter.toLowerCase()) {
-      return;
-    }
-    res.write(`event: goal_updated\ndata: ${JSON.stringify(payload)}\n\n`);
-  };
-
-  const onDonationRecorded = (payload: DonationRecordedEvent) => {
-    if (creatorFilter && payload.creator.toLowerCase() !== creatorFilter.toLowerCase()) {
-      return;
-    }
-    res.write(`event: donation_recorded\ndata: ${JSON.stringify(payload)}\n\n`);
-  };
-
-  eventBus.on(DONATION_EVENT, onDonation);
-  eventBus.on(SUBSCRIPTION_CREATED_EVENT, onSubCreated);
-  eventBus.on(SUBSCRIPTION_CANCELLED_EVENT, onSubCancelled);
-  eventBus.on(GOAL_UPDATED_EVENT, onGoalUpdated);
-  eventBus.on(DONATION_RECORDED_EVENT, onDonationRecorded);
-
-  let cleanedUp = false;
-  const cleanup = () => {
-    if (cleanedUp) return;
-    cleanedUp = true;
-
-    activeGlobalConnections = Math.max(0, activeGlobalConnections - 1);
-    const count = activeIpConnections.get(ip) ?? 1;
-    if (count <= 1) {
-      activeIpConnections.delete(ip);
-    } else {
-      activeIpConnections.set(ip, count - 1);
-    }
-
-    clearInterval(heartbeat);
-    eventBus.off(DONATION_EVENT, onDonation);
-    eventBus.off(SUBSCRIPTION_CREATED_EVENT, onSubCreated);
-    eventBus.off(SUBSCRIPTION_CANCELLED_EVENT, onSubCancelled);
-    eventBus.off(GOAL_UPDATED_EVENT, onGoalUpdated);
-    eventBus.off(DONATION_RECORDED_EVENT, onDonationRecorded);
-    activeEventStreamClosers.delete(cleanup);
-    res.end();
-  };
-
-  activeEventStreamClosers.add(cleanup);
-  req.on("close", cleanup);
-  res.on("close", cleanup);
-}));
+  }),
+);
 
 export default router;
