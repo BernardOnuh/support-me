@@ -18,7 +18,7 @@ export function InlineError({ message, onRetry, className = '', compact = false 
       <button
         type="button"
         onClick={onRetry}
-        className={`shrink-0 bg-ink text-white font-bold rounded hover:opacity-90 transition-opacity ${buttonSize}`}
+        className={`shrink-0 bg-ink text-background font-bold rounded hover:opacity-90 transition-opacity ${buttonSize}`}
       >
         Retry
       </button>
