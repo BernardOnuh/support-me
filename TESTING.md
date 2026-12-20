@@ -5,7 +5,7 @@ Actions workflow in [.github/workflows/ci.yml](.github/workflows/ci.yml).
 CI runs on pushes to `main` and on every pull request (the `pull_request`
 trigger has no branch filter). The workflow does not filter by changed paths,
 so all jobs run for each pull request.
-
+ 
 ## Prerequisites
 
 - Node.js 24 (see [`.nvmrc`](.nvmrc), the version CI uses via
