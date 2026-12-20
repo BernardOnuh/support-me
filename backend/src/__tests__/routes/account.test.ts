@@ -668,7 +668,9 @@ describe("POST /api/account/delete", () => {
 
     expect(deleteRes.status).toBe(200);
     expect(deleteRes.body.deleted).toBe(true);
-    const setCookie = deleteRes.headers["set-cookie"] as string[] | undefined;
+    const setCookie = deleteRes.headers["set-cookie"] as unknown as
+      | string[]
+      | undefined;
     expect(setCookie?.some((c) => c.startsWith("token=;"))).toBe(true);
 
     // 3. Subsequent request with the same old token must be rejected with 401 immediately.
