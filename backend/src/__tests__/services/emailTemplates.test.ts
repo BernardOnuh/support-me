@@ -1,9 +1,11 @@
 import {
   donationReceiptEmail,
+  donationConfirmationEmail,
   subscriptionRenewedEmail,
   subscriptionPaymentFailedEmail,
   welcomeEmail,
   goalReachedEmail,
+  getExplorerUrl,
   classifyFailure,
   describeInterval,
   formatAmount,
@@ -203,6 +205,68 @@ describe("Email Templates", () => {
       expect(classifyFailure("underfunded balance")).toBe("balance");
       expect(classifyFailure("subscription not active")).toBe("inactive");
       expect(classifyFailure("some random soroban error")).toBe("unknown");
+    });
+  });
+
+  describe("network explorer URLs and lazy APP_URL (#780)", () => {
+    const origStellar = process.env.STELLAR_NETWORK;
+    const origNextPublic = process.env.NEXT_PUBLIC_STELLAR_NETWORK;
+    const origAppUrl = process.env.APP_URL;
+
+    afterEach(() => {
+      if (origStellar === undefined) delete process.env.STELLAR_NETWORK;
+      else process.env.STELLAR_NETWORK = origStellar;
+      if (origNextPublic === undefined) delete process.env.NEXT_PUBLIC_STELLAR_NETWORK;
+      else process.env.NEXT_PUBLIC_STELLAR_NETWORK = origNextPublic;
+      if (origAppUrl === undefined) delete process.env.APP_URL;
+      else process.env.APP_URL = origAppUrl;
+    });
+
+    it("uses STELLAR_NETWORK (mainnet -> public, futurenet -> futurenet, testnet -> testnet)", () => {
+      delete process.env.NEXT_PUBLIC_STELLAR_NETWORK;
+
+      process.env.STELLAR_NETWORK = "mainnet";
+      expect(getExplorerUrl("abc123")).toBe("https://stellar.expert/explorer/public/tx/abc123");
+
+      process.env.STELLAR_NETWORK = "futurenet";
+      expect(getExplorerUrl("abc123")).toBe("https://stellar.expert/explorer/futurenet/tx/abc123");
+
+      process.env.STELLAR_NETWORK = "testnet";
+      expect(getExplorerUrl("abc123")).toBe("https://stellar.expert/explorer/testnet/tx/abc123");
+    });
+
+    it("reads APP_URL lazily at render time for footer links and CTAs", () => {
+      process.env.APP_URL = "https://staging.example.org/";
+      process.env.STELLAR_NETWORK = "mainnet";
+
+      const confirmation = donationConfirmationEmail({
+        creatorName: "alice",
+        amount: 10,
+        currency: "XLM",
+        transactionHash: "txhash1",
+      });
+      expect(confirmation.html).toContain('href="https://staging.example.org"');
+      expect(confirmation.html).toContain('href="https://staging.example.org/privacy"');
+      expect(confirmation.html).toContain('href="https://staging.example.org/terms"');
+      expect(confirmation.html).not.toContain("https://supportme.app");
+
+      const customCta = donationConfirmationEmail({
+        creatorName: "alice",
+        amount: 10,
+        currency: "XLM",
+        supportAgainUrl: "https://staging.example.org/alice",
+      });
+      expect(customCta.html).toContain('href="https://staging.example.org/alice"');
+
+      const receipt = donationReceiptEmail({
+        creatorName: "alice",
+        amount: 10,
+        currency: "XLM",
+        timestamp: new Date("2026-06-01T00:00:00Z"),
+        transactionHash: "txhash2",
+      });
+      expect(receipt.html).toContain("https://stellar.expert/explorer/public/tx/txhash2");
+      expect(receipt.html).toContain("https://staging.example.org/dashboard");
     });
   });
 });

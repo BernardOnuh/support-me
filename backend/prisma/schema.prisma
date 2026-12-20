@@ -370,6 +370,9 @@ model EmailEvent {
   // Populated on FAILED/BOUNCED rows so the failure is diagnosable from the
   // row alone, without cross-referencing stdout logs.
   errorDetail       String?
+  // Provider bounce classification ("Permanent" | "Transient") on BOUNCED rows (#777).
+  // Only permanent bounces and complaints trigger the 7-day suppression window.
+  bounceType        String?
   createdAt         DateTime       @default(now())
 
   @@index([recipient, createdAt])

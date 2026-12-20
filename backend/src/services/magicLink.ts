@@ -1,7 +1,7 @@
 import { randomBytes, createHash } from "crypto";
 import prisma from "../prisma";
 import { log } from "../lib/logger";
-import { sendEmail } from "./email/mailer";
+import { clearSuppression, sendEmail } from "./email/mailer";
 import { magicLinkEmail } from "./email/templates";
 import { generateToken } from "../middleware/auth";
 import { BadRequestError, UnauthorizedError } from "../errors/AppError";
@@ -48,6 +48,7 @@ export async function requestMagicLink(email: string): Promise<void> {
 
   void sendEmail({
     to: normalizedEmail,
+    bypassSuppression: true,
     ...magicLinkEmail({ verifyUrl: verifyUrl(token), expiresInMinutes: TOKEN_TTL_MS / 60_000 }),
   }).catch((err: unknown) => {
     log("error", "magic-link email failed", {
@@ -128,6 +129,10 @@ export async function verifyMagicLink(rawToken: string): Promise<MagicLinkSessio
 
     return account;
   });
+
+  // Successful magic-link verification proves the address is deliverable;
+  // clear any prior bounce suppression so future notifications resume (#777).
+  void clearSuppression(record.email).catch(() => {});
 
   const creator = await prisma.creator.findUnique({ where: { userId: user.id } });
   const token = generateToken(user.id, user.walletAddress);

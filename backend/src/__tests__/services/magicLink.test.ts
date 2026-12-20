@@ -15,6 +15,7 @@ jest.mock("../../prisma", () => ({
 
 jest.mock("../../services/email/mailer", () => ({
   sendEmail: jest.fn().mockResolvedValue(undefined),
+  clearSuppression: jest.fn().mockResolvedValue(0),
 }));
 
 import { createHash } from "crypto";

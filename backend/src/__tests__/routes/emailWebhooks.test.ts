@@ -75,6 +75,7 @@ describe("POST /api/webhooks/email/resend", () => {
         providerMessageId: "resend-abc",
         svixId: "msg_test123:supporter@example.com",
         errorDetail: "mailbox does not exist",
+        bounceType: "Permanent",
       },
     });
   });
@@ -100,6 +101,7 @@ describe("POST /api/webhooks/email/resend", () => {
         providerMessageId: "resend-multi",
         svixId: "msg_test123:first@example.com",
         errorDetail: "mailbox does not exist",
+        bounceType: "Permanent",
       },
     });
     expect(mockedPrisma.emailEvent.create).toHaveBeenNthCalledWith(2, {
@@ -110,6 +112,7 @@ describe("POST /api/webhooks/email/resend", () => {
         providerMessageId: "resend-multi",
         svixId: "msg_test123:second@example.com",
         errorDetail: "mailbox does not exist",
+        bounceType: "Permanent",
       },
     });
   });
@@ -134,6 +137,7 @@ describe("POST /api/webhooks/email/resend", () => {
         providerMessageId: "resend-case",
         svixId: "msg_test123:bob@x.com",
         errorDetail: "mailbox does not exist",
+        bounceType: "Permanent",
       },
     });
   });
@@ -245,5 +249,47 @@ describe("POST /api/webhooks/email/resend", () => {
 
     expect(res.status).toBe(400);
     expect(mockedPrisma.emailEvent.create).not.toHaveBeenCalled();
+  });
+
+  it("records bounceType='Transient' for transient bounces and bounceType='Permanent' for permanent bounces (#777)", async () => {
+    const transientRes = await postWebhook({
+      type: "email.bounced",
+      data: {
+        email_id: "resend-transient-1",
+        to: ["temp@example.com"],
+        subject: "Receipt",
+        bounce: { type: "Transient", subType: "MailboxFull", message: "Mailbox full" },
+      },
+    });
+    expect(transientRes.status).toBe(200);
+    expect(mockedPrisma.emailEvent.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        recipient: "temp@example.com",
+        type: "BOUNCED",
+        bounceType: "Transient",
+        errorDetail: "Mailbox full",
+      }),
+    });
+
+    mockedPrisma.emailEvent.create.mockClear();
+
+    const permanentRes = await postWebhook({
+      type: "email.bounced",
+      data: {
+        email_id: "resend-perm-1",
+        to: ["dead@example.com"],
+        subject: "Receipt",
+        bounce: { type: "Permanent", subType: "General", message: "Address does not exist" },
+      },
+    });
+    expect(permanentRes.status).toBe(200);
+    expect(mockedPrisma.emailEvent.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        recipient: "dead@example.com",
+        type: "BOUNCED",
+        bounceType: "Permanent",
+        errorDetail: "Address does not exist",
+      }),
+    });
   });
 });
