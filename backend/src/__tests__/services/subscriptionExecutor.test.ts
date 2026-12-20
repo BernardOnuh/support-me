@@ -37,7 +37,10 @@ import {
 import { applyDonationToGoals } from "../../services/goalService";
 import { notifyGoalsReached } from "../../services/donationNotifications";
 import {
+  computeChargeBackoffMs,
   decodeChargeErrorReason,
+  isContractChargeRejection,
+  isExecutorSideChargeError,
   parseLastErrorReason,
   SubscriptionChargeErrorReason,
 } from "../../services/subscriptionExecutor";
@@ -154,9 +157,13 @@ describe("SubscriptionExecutor executor-side failures (#279)", () => {
     expect(mockedPaymentFailed).not.toHaveBeenCalled();
     expect(mockedPrisma.subscription.update).toHaveBeenCalledWith({
       where: { id: 4 },
-      data: { lastError: "Account not found: G-EXECUTOR" },
+      data: {
+        lastError: "Account not found: G-EXECUTOR",
+        nextChargeAt: expect.any(Date),
+      },
     });
     expect(mockedPrisma.subscription.update.mock.calls[0][0].data.failureCount).toBeUndefined();
+    expect(mockedPrisma.subscription.update.mock.calls[0][0].data.active).toBeUndefined();
   });
 
   it("does not penalize the subscriber when the executor cannot cover the fee", async () => {
@@ -508,5 +515,193 @@ describe("parseLastErrorReason (#283)", () => {
   it("returns undefined for null/undefined", () => {
     expect(parseLastErrorReason(null)).toBeUndefined();
     expect(parseLastErrorReason(undefined)).toBeUndefined();
+  });
+});
+
+describe("SubscriptionExecutor transient RPC failures and backoff (#669)", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockedPrisma.subscription.update.mockResolvedValue(subscription);
+    mockedPrisma.donation.upsert.mockResolvedValue({ id: 1 });
+    mockedPrisma.$transaction.mockImplementation(
+      async (callback: ((client: typeof mockedPrisma) => Promise<unknown>) | Promise<unknown>[]) => {
+        if (typeof callback === "function") {
+          return callback(mockedPrisma);
+        }
+        return Promise.all(callback);
+      }
+    );
+    mockedPaymentFailed.mockResolvedValue(true);
+    mockedRenewed.mockResolvedValue(undefined);
+    mockedApplyToGoals.mockResolvedValue([]);
+    mockedNotifyGoalsReached.mockResolvedValue(undefined);
+  });
+
+  it("classifies RPC/transport/timeout errors as executor-side, not contract rejections", () => {
+    const rpcAggregate = Object.assign(
+      new Error("Soroban RPC sendTransaction failed on all configured endpoints (2)"),
+      { cause: new Error("HTTP 503 Service Unavailable") }
+    );
+    expect(isExecutorSideChargeError(rpcAggregate)).toBe(true);
+    expect(isContractChargeRejection(rpcAggregate)).toBe(false);
+
+    expect(isExecutorSideChargeError(new Error("Transaction abc did not confirm within 30s"))).toBe(
+      true
+    );
+    expect(isExecutorSideChargeError(new Error("connect ECONNRESET 10.0.0.1:443"))).toBe(true);
+    expect(isExecutorSideChargeError(new Error("request timed out after 10000ms"))).toBe(true);
+
+    // A contract revert wrapped inside the failover aggregate must still be treated
+    // as a contract rejection, not an executor-side outage.
+    const wrappedRevert = Object.assign(
+      new Error("Soroban RPC prepareTransaction failed on all configured endpoints (1)"),
+      { cause: new Error("HostError: Error(Contract, #2)") }
+    );
+    expect(isContractChargeRejection(wrappedRevert)).toBe(true);
+    expect(isExecutorSideChargeError(wrappedRevert)).toBe(false);
+  });
+
+  it("never deactivates a subscription or increments failureCount across > 24 ticks of RPC outages", async () => {
+    const executor = new SubscriptionExecutor() as unknown as ExecutorTestAccess;
+    const outageErrors = [
+      Object.assign(
+        new Error("Soroban RPC getAccount failed on all configured endpoints (2)"),
+        { cause: new Error("request timed out after 10000ms") }
+      ),
+      new Error("Transaction deadbeef did not confirm within 30s"),
+      new Error("fetch failed: ECONNRESET"),
+    ];
+    let callIdx = 0;
+    executor.submitCharge = jest.fn().mockImplementation(async () => {
+      const err = outageErrors[callIdx % outageErrors.length];
+      callIdx += 1;
+      throw err;
+    });
+
+    const state = {
+      ...(subscription as unknown as Record<string, unknown>),
+      active: true,
+      failureCount: 0,
+      nextChargeAt: new Date(0),
+    };
+
+    mockedPrisma.subscription.update.mockImplementation(
+      async ({ data }: { data: Record<string, unknown> }) => {
+        Object.assign(state, data);
+        return state;
+      }
+    );
+
+    // Simulate 30 consecutive failed ticks (> 24)
+    for (let tick = 0; tick < 30; tick++) {
+      await executor.charge({ ...state } as unknown as Subscription);
+    }
+
+    expect(state.active).toBe(true);
+    expect(state.failureCount).toBe(0);
+    expect(mockedPaymentFailed).not.toHaveBeenCalled();
+    expect(state.nextChargeAt).toBeInstanceOf(Date);
+    expect((state.nextChargeAt as Date).getTime()).toBeGreaterThan(Date.now());
+  });
+
+  it("backs off nextChargeAt exponentially on repeated transient failures and resets on success", async () => {
+    const randomSpy = jest.spyOn(Math, "random").mockReturnValue(1);
+    const nowSpy = jest.spyOn(Date, "now");
+    try {
+      const executor = new SubscriptionExecutor() as unknown as ExecutorTestAccess;
+      executor.submitCharge = jest
+        .fn()
+        .mockRejectedValueOnce(new Error("Transaction t1 did not confirm within 30s"))
+        .mockRejectedValueOnce(new Error("Transaction t2 did not confirm within 30s"))
+        .mockRejectedValueOnce(new Error("Transaction t3 did not confirm within 30s"))
+        .mockResolvedValueOnce("recovered-tx")
+        .mockRejectedValueOnce(new Error("Transaction t4 did not confirm within 30s"));
+
+      const baseTime = 1_700_000_000_000;
+      const delays: number[] = [];
+
+      for (let i = 0; i < 3; i++) {
+        nowSpy.mockReturnValue(baseTime);
+        await executor.charge(subscription);
+        const updateData = mockedPrisma.subscription.update.mock.calls[i][0].data;
+        delays.push((updateData.nextChargeAt as Date).getTime() - baseTime);
+      }
+
+      // Exponential growth: 2m -> 4m -> 8m
+      expect(delays[0]).toBe(2 * 60_000);
+      expect(delays[1]).toBe(4 * 60_000);
+      expect(delays[2]).toBe(8 * 60_000);
+      expect(delays[1]).toBeGreaterThan(delays[0]);
+      expect(delays[2]).toBeGreaterThan(delays[1]);
+
+      // Succeed once — streak resets
+      nowSpy.mockReturnValue(baseTime);
+      await executor.charge(subscription);
+
+      // Next transient failure starts back at the initial backoff delay
+      nowSpy.mockReturnValue(baseTime);
+      await executor.charge(subscription);
+      const afterResetData =
+        mockedPrisma.subscription.update.mock.calls[
+          mockedPrisma.subscription.update.mock.calls.length - 1
+        ][0].data;
+      expect((afterResetData.nextChargeAt as Date).getTime() - baseTime).toBe(2 * 60_000);
+    } finally {
+      randomSpy.mockRestore();
+      nowSpy.mockRestore();
+    }
+  });
+
+  it("counts genuine contract-level rejections, backs off before the limit, and deactivates at 3", async () => {
+    const executor = new SubscriptionExecutor() as unknown as ExecutorTestAccess;
+    const wrappedContractError = Object.assign(
+      new Error("Soroban RPC prepareTransaction failed on all configured endpoints (1)"),
+      { cause: new Error("HostError: Error(Contract, #1)") }
+    );
+    executor.submitCharge = jest.fn().mockRejectedValue(wrappedContractError);
+
+    const state = {
+      ...(subscription as unknown as Record<string, unknown>),
+      active: true,
+      failureCount: 0,
+      failureNotifiedAt: null as Date | null,
+      lastError: null as string | null,
+      nextChargeAt: new Date(0),
+    };
+
+    mockedPrisma.subscription.update.mockImplementation(
+      async ({ data }: { data: Record<string, unknown> }) => {
+        Object.assign(state, data);
+        return state;
+      }
+    );
+
+    // Attempt 1: failureCount = 1, active = true, nextChargeAt backed off, email sent once
+    await executor.charge({ ...state } as unknown as Subscription);
+    expect(state.failureCount).toBe(1);
+    expect(state.active).toBe(true);
+    expect((state.nextChargeAt as Date).getTime()).toBeGreaterThan(Date.now());
+    expect(mockedPaymentFailed).toHaveBeenCalledTimes(1);
+
+    // Attempt 2: failureCount = 2, active = true, no duplicate email
+    await executor.charge({ ...state } as unknown as Subscription);
+    expect(state.failureCount).toBe(2);
+    expect(state.active).toBe(true);
+    expect(mockedPaymentFailed).toHaveBeenCalledTimes(1);
+
+    // Attempt 3: failureCount = 3 -> deactivated
+    await executor.charge({ ...state } as unknown as Subscription);
+    expect(state.failureCount).toBe(3);
+    expect(state.active).toBe(false);
+    expect(state.lastError).toMatch(/^InsufficientAllowance:/);
+  });
+
+  it("caps computeChargeBackoffMs at maxDelayMs", () => {
+    const delay = computeChargeBackoffMs(20, {
+      baseDelayMs: 60_000,
+      maxDelayMs: 300_000,
+      random: () => 1,
+    });
+    expect(delay).toBe(300_000);
   });
 });

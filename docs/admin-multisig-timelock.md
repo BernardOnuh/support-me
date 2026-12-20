@@ -31,6 +31,7 @@ Administrative actions are divided by contract support:
 - `AddAdmin(Address)`: Adds a new trusted address to the contract admin list. JSON: `{"AddAdmin": "<NEW_ADMIN_ADDRESS>"}`
 - `RemoveAdmin(Address)`: Revokes admin privileges from an address. JSON: `{"RemoveAdmin": "<ADMIN_ADDRESS>"}`
 - `SetThreshold(u32)`: Adjusts the signature threshold ($M$). JSON: `{"SetThreshold": 2}`
+- `SetTimelockDelay(u64)`: Raises or lowers the delay (in seconds) applied to future admin proposals. Must not exceed the 7-day proposal lifetime (`ADMIN_PROPOSAL_TTL_SECONDS`), otherwise proposals would expire before their ETA. JSON: `{"SetTimelockDelay": 86400}`. Emits `TimelockChangedEvent` (`timelock_chg`).
 - `SetDonationContract(Address)`: On `creator-registry` only, updates the authorized donation contract address. JSON: `{"SetDonationContract": "<DONATION_CONTRACT_ADDRESS>"}`
 - `SetRegistry(Address)`: On `donation` only, updates the creator-registry address used for donation recording. JSON: `{"SetRegistry": "<REGISTRY_CONTRACT_ADDRESS>"}`. The donation contract also accepts the legacy `SetDonationContract` variant when executing proposals stored before this naming correction.
 
@@ -88,8 +89,9 @@ The action is checked against the contract's current state before it is stored, 
 | `RemoveAdmin(a)` | the remaining admins would be fewer than the threshold | `ThresholdExceedsAdmins` |
 | `SetMinDonation(x)` / `SetMaxDonation(x)` (donation only) | `x` is negative | `InvalidAmount` |
 | `SetMinDonation(x)` / `SetMaxDonation(x)` (donation only) | the new bound would put the minimum above a non-zero maximum | `InvalidDonationLimits` |
+| `SetTimelockDelay(x)` | `x` is longer than the 7-day proposal lifetime (`ADMIN_PROPOSAL_TTL_SECONDS`) | `InvalidTimelockDelay` |
 
-Execution still enforces these conditions, because the admin set, threshold or donation limits can change while a proposal waits. An `AddAdmin` or `RemoveAdmin` that would change nothing by then fails with `AdminAlreadyExists` or `AdminNotFound` and stays unexecuted, so it can be cancelled.
+Execution still enforces these conditions, because the admin set, threshold, donation limits or proposal lifetime can change while a proposal waits. An `AddAdmin` or `RemoveAdmin` that would change nothing by then fails with `AdminAlreadyExists` or `AdminNotFound` and stays unexecuted, so it can be cancelled.
 
 ---
 

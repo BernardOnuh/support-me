@@ -76,7 +76,7 @@ jobs:
 
       - name: Open or update failure tracking issue
         if: failure() && github.event_name == 'schedule'
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         with:
           script: |
             const title = 'Nightly Soroban Testnet Integration Failure';

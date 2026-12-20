@@ -22,7 +22,7 @@ describe("GoalResetScheduler", () => {
   });
 
   it("calls resetDueGoals on tick()", async () => {
-    mockedResetDueGoals.mockResolvedValue(0);
+    mockedResetDueGoals.mockResolvedValue({ reset: 0, failed: 0 });
     const scheduler = new GoalResetScheduler();
 
     await scheduler.tick();
@@ -30,10 +30,21 @@ describe("GoalResetScheduler", () => {
     expect(mockedResetDueGoals).toHaveBeenCalledTimes(1);
   });
 
+  it("logs both reset and failed counts when non-zero", async () => {
+    mockedResetDueGoals.mockResolvedValue({ reset: 2, failed: 1 });
+    const scheduler = new GoalResetScheduler();
+
+    await scheduler.tick();
+
+    expect(consoleLogSpy).toHaveBeenCalledWith(
+      "GoalResetScheduler: reset 2 recurring goal(s), 1 failed"
+    );
+  });
+
   it("does not run a second tick concurrently while one is already in flight", async () => {
     let resolveFirst: () => void;
     mockedResetDueGoals.mockImplementationOnce(
-      () => new Promise<number>((resolve) => { resolveFirst = () => resolve(0); })
+      () => new Promise<{ reset: number; failed: number }>((resolve) => { resolveFirst = () => resolve({ reset: 0, failed: 0 }); })
     );
     const scheduler = new GoalResetScheduler();
 
@@ -58,7 +69,7 @@ describe("GoalResetScheduler", () => {
   });
 
   it("allows a subsequent tick after a prior one completes", async () => {
-    mockedResetDueGoals.mockResolvedValue(0);
+    mockedResetDueGoals.mockResolvedValue({ reset: 0, failed: 0 });
     const scheduler = new GoalResetScheduler();
 
     await scheduler.tick();
@@ -69,7 +80,7 @@ describe("GoalResetScheduler", () => {
 
   it("start() schedules recurring ticks and stop() cancels them", async () => {
     jest.useFakeTimers();
-    mockedResetDueGoals.mockResolvedValue(0);
+    mockedResetDueGoals.mockResolvedValue({ reset: 0, failed: 0 });
     const scheduler = new GoalResetScheduler();
 
     scheduler.start();
@@ -92,7 +103,7 @@ describe("GoalResetScheduler", () => {
 
   it("start() is idempotent — calling it twice does not double the interval", async () => {
     jest.useFakeTimers();
-    mockedResetDueGoals.mockResolvedValue(0);
+    mockedResetDueGoals.mockResolvedValue({ reset: 0, failed: 0 });
     const scheduler = new GoalResetScheduler();
 
     scheduler.start();

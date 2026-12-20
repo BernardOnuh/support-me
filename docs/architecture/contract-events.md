@@ -10,7 +10,7 @@ Historically, off-chain backend systems had to periodically poll contract state 
 
 SupportMe contracts now emit self-contained events for all key on-chain state mutations. Every event payload carries sufficient contextual data (including involved parties, token asset address, amounts, and schedule timestamps) so that indexers, listeners, and backend services can reconcile off-chain database state without making follow-up RPC queries.
 
-Between the two contracts there are 22 distinct event topics (§2). The backend's `SorobanEventListener` only reconciles the six that have a corresponding row to update in Postgres — `donated`, `subscribed`, `sub_cancelled`, `goal_upd`, `sub_failed`, and `don_rec` (§3). The remaining sixteen — creator username lifecycle and the admin-governance/guardrail topics — are emitted for on-chain transparency and external indexers; the listener's `processEvent` switch has no case for them and its `default` branch returns `false` without writing to the database.
+Between the two contracts there are 23 distinct event topics (§2). The backend's `SorobanEventListener` only reconciles the six that have a corresponding row to update in Postgres — `donated`, `subscribed`, `sub_cancelled`, `goal_upd`, `sub_failed`, and `don_rec` (§3). The remaining seventeen — creator username lifecycle and the admin-governance/guardrail topics — are emitted for on-chain transparency and external indexers; the listener's `processEvent` switch has no case for them and its `default` branch returns `false` without writing to the database.
 
 ```
 +---------------------+           +------------------------+
@@ -397,6 +397,18 @@ Emitted when the registry executes a `RevokeUsername` proposal.
   }
   ```
 
+#### 2.22. `TimelockChangedEvent`
+Emitted by both contracts when a multisig-approved `SetTimelockDelay` proposal executes, raising or lowering the delay applied to future admin proposals. `new_delay` is always at most `ADMIN_PROPOSAL_TTL_SECONDS` (7 days).
+
+- **Topic Schema**: `["timelock_chg"]` (no topic fields)
+- **Value Schema**:
+  ```rust
+  pub struct TimelockChangedEvent {
+      pub old_delay: u64,
+      pub new_delay: u64,
+  }
+  ```
+
 ---
 
 ## 3. Backend Event Consumption & Reconciliation
@@ -459,7 +471,7 @@ case "sub_failed": {
 ```
 
 ### 3.5. Unreconciled Events: Creator Usernames and Admin Governance/Guardrails
-`created`, `username_changed`, `username_revoked`, the five admin-set/registry topics (`admin_added`, `admin_removed`, `threshold_chg`, `registry_chg` on `donation`, `donation_chg` on `creator-registry`), the four proposal-lifecycle topics (`prop_created`, `prop_approved`, `prop_exec`, `prop_cancelled`), and the five guardrail-change topics (`allow_tok`, `min_don`, `max_don`, `pause_chg`, `exec_chg`) are emitted on-chain but have no corresponding `case` in `processEvent`'s `switch` — they fall through to `default` and are neither published on `eventBus` nor written to Postgres. There is no `AdminProposal` table in `schema.prisma`, so that state currently has no off-chain home to reconcile into; a creator's registration is instead captured by the backend's own `POST`-time username write, not by observing `created`.
+`created`, `username_changed`, `username_revoked`, the six admin-set/registry/timelock topics (`admin_added`, `admin_removed`, `threshold_chg`, `timelock_chg`, `registry_chg` on `donation`, `donation_chg` on `creator-registry`), the four proposal-lifecycle topics (`prop_created`, `prop_approved`, `prop_exec`, `prop_cancelled`), and the five guardrail-change topics (`allow_tok`, `min_don`, `max_don`, `pause_chg`, `exec_chg`) are emitted on-chain but have no corresponding `case` in `processEvent`'s `switch` — they fall through to `default` and are neither published on `eventBus` nor written to Postgres. There is no `AdminProposal` table in `schema.prisma`, so that state currently has no off-chain home to reconcile into; a creator's registration is instead captured by the backend's own `POST`-time username write, not by observing `created`.
 
 Creators can call `change_username` on the registry once per wallet. The old
 name is released immediately and registry lookups use the new name. The
