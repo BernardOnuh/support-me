@@ -281,10 +281,10 @@ impl CreatorRegistryContract {
     /// epoch. Votes from a previous membership (before removal and re-add) do
     /// not count. Legacy votes stored as `bool` belong to epoch 0.
     fn has_current_vote(env: &Env, key: Symbol, proposal_id: u64, admin: &Address) -> bool {
-        let stored: Option<Val> = env
-            .storage()
-            .persistent()
-            .get(&(key, proposal_id, admin.clone()));
+        let stored: Option<Val> =
+            env.storage()
+                .persistent()
+                .get(&(key, proposal_id, admin.clone()));
         let vote_epoch: Option<u32> = match stored {
             Some(val) => {
                 if let Ok(epoch) = u32::try_from_val(env, &val) {
@@ -2063,7 +2063,8 @@ mod tests {
         client.approve_admin_action(&admin3, &prop0);
 
         // Remove admin3.
-        let remove = client.propose_admin_action(&admin1, &AdminAction::RemoveAdmin(admin3.clone()));
+        let remove =
+            client.propose_admin_action(&admin1, &AdminAction::RemoveAdmin(admin3.clone()));
         client.approve_admin_action(&admin2, &remove);
         client.execute_admin_action(&admin1, &remove);
         assert!(!client.is_admin(&admin3));
@@ -2105,7 +2106,8 @@ mod tests {
         assert!(!client.get_proposal(&prop).unwrap().cancelled);
 
         // Remove and re-add admin3.
-        let remove = client.propose_admin_action(&admin1, &AdminAction::RemoveAdmin(admin3.clone()));
+        let remove =
+            client.propose_admin_action(&admin1, &AdminAction::RemoveAdmin(admin3.clone()));
         client.approve_admin_action(&admin2, &remove);
         client.execute_admin_action(&admin1, &remove);
         let readd = client.propose_admin_action(&admin1, &AdminAction::AddAdmin(admin3.clone()));
