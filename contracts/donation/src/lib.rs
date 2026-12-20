@@ -4444,10 +4444,8 @@ mod tests {
         let (client, _) = deploy_pair(&env, admins, 1, 0);
 
         let new_registry = Address::generate(&env);
-        let prop_id = client.propose_admin_action(
-            &admin,
-            &AdminAction::SetRegistry(new_registry.clone()),
-        );
+        let prop_id =
+            client.propose_admin_action(&admin, &AdminAction::SetRegistry(new_registry.clone()));
         client.execute_admin_action(&admin, &prop_id);
         assert!(client.get_proposal(&prop_id).unwrap().executed);
     }
@@ -4461,10 +4459,8 @@ mod tests {
         let (client, _) = deploy_pair(&env, admins, 1, 0);
 
         let legacy_registry = Address::generate(&env);
-        let proposal_id = client.propose_admin_action(
-            &admin,
-            &AdminAction::SetDonationContract(legacy_registry),
-        );
+        let proposal_id =
+            client.propose_admin_action(&admin, &AdminAction::SetDonationContract(legacy_registry));
         client.execute_admin_action(&admin, &proposal_id);
         assert!(client.get_proposal(&proposal_id).unwrap().executed);
     }
