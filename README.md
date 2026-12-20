@@ -97,13 +97,13 @@ any existing caller). Promoting the *live* demo to v2 is still a manual,
 deliberate step: update `NEXT_PUBLIC_DONATION_CONTRACT_ID`/
 `NEXT_PUBLIC_CREATOR_REGISTRY_CONTRACT_ID` on Vercel and set
 `DONATION_CONTRACT_ID` (backend) plus `EXECUTOR_SECRET_KEY` on Railway (see
-"What's New (v5)" above). That production repoint is intentionally left for
+the [contract deployment workflow](docs/contract-deploy-workflow.md)). That production repoint is intentionally left for
 a maintainer to trigger, not done as part of an automated change — flipping
 a live, user-facing
 deployment's contract addresses is a deliberate release action.
 
 The frontend calls the `donation` contract directly from
-`frontend/lib/contract.js` (simulate → sign → submit → poll for
+`frontend/lib/contract.ts` (simulate → sign → submit → poll for
 confirmation), with live transaction status shown on the donation page and
 errors categorized as wallet, simulation, or network failures. The
 `creator-registry` contract is never called directly by the frontend — it is
@@ -115,10 +115,10 @@ only reachable through the `donation` contract's cross-contract calls.
 - **Creator Profiles**: Public, shareable creator pages with unique usernames
 - **Multi-Wallet Integration**: Connect Freighter, xBull, Albedo, Rabet, or Lobstr via Stellar Wallets Kit
 - **On-Chain Contract Calls**: Donations are settled and recorded through a deployed Soroban contract
-- **Multi-Asset Tipping**: Supporters can tip in XLM, USDC, or USDT — resolved client-side in [`frontend/lib/assets.js`](frontend/lib/assets.js); set `NEXT_PUBLIC_USDC_ISSUER`/`NEXT_PUBLIC_USDT_ISSUER` to enable each asset in the selector, otherwise the UI falls back to XLM-only. A creator opts each asset in/out from `/settings` (`acceptsXlm`/`acceptsUsdc`/`acceptsUsdt`)
+- **Multi-Asset Tipping**: Supporters can tip in XLM, USDC, or USDT — resolved client-side in [`frontend/lib/assets.ts`](frontend/lib/assets.ts); set `NEXT_PUBLIC_USDC_ISSUER`/`NEXT_PUBLIC_USDT_ISSUER` to enable each asset in the selector, otherwise the UI falls back to XLM-only. A creator opts each asset in/out from `/settings` (`acceptsXlm`/`acceptsUsdc`/`acceptsUsdt`)
 - **Creator Goals**: A creator can track multiple simultaneous and/or recurring (weekly/monthly) donation goals, each denominated in a single asset. A donation applies in full to every active goal that matches its asset — not split between them. Amounts are tracked per-asset, never normalized to USD (no price oracle exists in this app). See [`backend/src/services/goalService.ts`](backend/src/services/goalService.ts), [`backend/src/services/goalResetScheduler.ts`](backend/src/services/goalResetScheduler.ts)
 - **Recurring Donations**: Supporters grant the `donation` contract a standard SAC allowance (`approve`) and call `subscribe` to record a schedule (weekly, monthly, or custom); a backend-held "executor" keypair then calls `charge_subscription` per interval via `transfer_from`. The executor never custodies funds — `transfer_from`'s `to` is pinned to the subscription's stored creator inside the contract, so a leaked executor key can at most accelerate/replay already-approved charges, not redirect them. Supporters manage/cancel subscriptions at `/app/subscriptions` (cancelling revokes the remaining allowance in the same transaction). See [`contracts/donation/src/lib.rs`](contracts/donation/src/lib.rs), [`backend/src/services/subscriptionExecutor.ts`](backend/src/services/subscriptionExecutor.ts). Requires `EXECUTOR_SECRET_KEY` (see [`backend/.env.example`](backend/.env.example)); the v2 contracts must be pointed at (see contract table above) — the live demo still runs on v1.
-- **Fiat Cash-Out (SEP-24)**: Creators can withdraw earnings through a Stellar anchor from `/settings` (SEP-10 sign-in → hosted KYC/bank form → on-chain transfer → live status), implemented in [`frontend/lib/anchor.js`](frontend/lib/anchor.js). Defaults to the SDF reference anchor (`testanchor.stellar.org`, asset `SRT`) on testnet; point `NEXT_PUBLIC_ANCHOR_*` at a real anchor to go live. This is a testnet-only demo by design — SEP-24 is not live on mainnet yet.
+- **Fiat Cash-Out (SEP-24)**: Creators can withdraw earnings through a Stellar anchor from `/settings` (SEP-10 sign-in → hosted KYC/bank form → on-chain transfer → live status), implemented in [`frontend/lib/anchor.ts`](frontend/lib/anchor.ts). Defaults to the SDF reference anchor (`testanchor.stellar.org`, asset `SRT`) on testnet; point `NEXT_PUBLIC_ANCHOR_*` at a real anchor to go live. This is a testnet-only demo by design — SEP-24 is not live on mainnet yet.
 - **Donation Tracking**: Backend-stored donation history with stats
 - **Creator Dashboard**: Real-time analytics and recent supporter feed, updated live over SSE
 - **Profile Settings**: Update profile information, display name, bio, and connect/update wallet address
@@ -141,6 +141,10 @@ only reachable through the `donation` contract's cross-contract calls.
 - **CI/CD**: GitHub Actions
 
 ## Project Structure
+
+See [`docs/README.md`](docs/README.md) for the full documentation index and
+[`docs/architecture.md`](docs/architecture.md) for the component/data-flow
+overview.
 
 ```
 .
@@ -184,22 +188,45 @@ only reachable through the `donation` contract's cross-contract calls.
 │   │   ├── donate/             # Redirect page
 │   │   ├── error.tsx           # Root error boundary
 │   │   ├── layout.tsx          # Root layout with AuthProvider
-│   │   ├── page.jsx            # Landing page
+│   │   ├── page.tsx            # Landing page
 │   │   └── globals.css
 │   ├── components/             # Reusable React components (incl. Skeleton, tested)
 │   ├── context/
 │   │   └── AuthContext.tsx     # Global auth state (tested)
 │   ├── lib/
-│   │   ├── wallet.js           # Multi-wallet connection (Stellar Wallets Kit)
-│   │   └── contract.js         # Soroban donation contract calls
+│   │   ├── wallet.ts           # Multi-wallet connection (Stellar Wallets Kit)
+│   │   └── contract.ts         # Soroban donation contract calls
 │   ├── vitest.config.ts        # Vitest + React Testing Library setup
 │   └── package.json
 ├── docs/                       # Project documentation (index: docs/README.md)
 ├── PRD(v2).md                  # Product requirements
 ├── CONTRIBUTING.md             # Contribution guide
+├── .github/                         # GitHub configuration
+│   ├── ISSUE_TEMPLATE/              # Bug, feature, security, and config for the chooser
+│   ├── workflows/                   # CI (ci.yml) and testnet-integration (testnet-integration.yml)
+│   └── dependabot.yml               # Weekly dependency updates
+├── anchor/                          # Self-hosted SEP-24 test anchor for fiat cash-out (docker-compose)
+├── backend/                         # Express API, Prisma schema, services, and tests
+├── contracts/                       # Soroban smart contracts (Cargo workspace)
+│   ├── donation/                    # Recurring donations and settlement
+│   ├── creator-registry/            # Creator profile state and lifetime totals
+│   └── common/                      # Shared contract types
+├── deployments/                     # Deploy metadata (testnet addresses, etc.)
+├── docs/                            # Architecture, API, security, design, and runbooks
+├── frontend/                        # Next.js application
+│   ├── app/                         # Public pages (dashboard, discover, leaderboard, admin, etc.)
+│   ├── components/                  # Shared React components
+│   ├── context/                     # Auth, theme, creator contexts
+│   ├── lib/                         # Wallet/contract helpers
+│   └── messages/                    # i18n translation files
+├── scripts/                         # Repo checks (env drift, i18n, contract drift) and deploys
+├── testnet-integration/             # End-to-end testnet integration runner
+├── CONTRIBUTING.md                  # Contribution guide
+├── PRD(v2).md                       # Product requirements
+├── SECURITY.md                      # Security policy and reporting
+├── TESTING.md                       # Local and CI test commands
 └── README.md
 ```
-
 ## User Flows
 
 ### Creator Flow
@@ -470,7 +497,7 @@ DONATION_CONTRACT_ID=CAO2UABEB4A3EYFTWCMOSTFAUZ5FBSFRESQGWQHOLASZ3RHDCQHQG2LP
 # Optional: enables the SubscriptionExecutor that auto-charges due recurring
 # donations. Without this set, the backend logs a warning and skips
 # charging — subscriptions can still be created/cancelled, they just won't
-# auto-charge. See "What's New (v5)" above for setup steps.
+# auto-charge. See the Recurring Donations feature under Subscriptions above for setup steps.
 # EXECUTOR_SECRET_KEY=S...
 # SUBSCRIPTION_EXECUTOR_POLL_INTERVAL_MS=60000
 
@@ -629,7 +656,7 @@ cargo test --workspace
 cd backend
 npm test
 
-# Backend Postgres integration tests (requires a reachable DATABASE_URL, migrations applied)
+# Backend Postgres integration tests (requires a local TEST_DATABASE_URL or DATABASE_URL)
 npm run test:integration
 
 # Frontend unit tests (Vitest + React Testing Library)
@@ -642,13 +669,15 @@ npm run test:e2e
 
 ## CI/CD
 
-[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs independent jobs on every push and pull request to `main`, tied together by a single required `test-all` status check:
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs independent jobs on every push to `main` and every pull request (the `pull_request` trigger has no branch filter), tied together by a single required `test-all` status check:
 
 - **Check .env.example drift**: Verifies `frontend/.env.example` and `backend/.env.example` reference
   the same shared contract IDs.
-- **Contracts**: `cargo fmt --all -- --check`, `cargo test --workspace` for all three crates,
-  `cargo clippy --workspace --all-targets -- -D warnings`, then a release build to
-  `wasm32v1-none` to confirm both contracts still compile to WASM.
+- **Check docs index**: Verifies that every Markdown file under `docs/` is linked from `docs/README.md`.
+- **Contracts**: installs Rust 1.92.0 from `rust-toolchain.toml`, runs `cargo fmt --all -- --check`,
+  `cargo test --workspace --locked`, `cargo clippy --workspace --all-targets --locked -- -D warnings`,
+  builds with `stellar contract build --optimize --locked`, enforces a 65,536-byte limit on each
+  WASM file, then runs `cargo +stable audit`.
 - **Backend**: `npm run lint` (ESLint, flat config), `npm run build` (Prisma client generation + `tsc`),
   applies migrations against a real Postgres service container, checks for migration/schema drift,
   seeds demo data twice to smoke-test seed idempotency, then runs `npm test` (mocked-Prisma Jest
@@ -660,10 +689,13 @@ npm run test:e2e
 - **Dependency Review**: On pull requests, GitHub's Dependency Review Action fails the check if the
   dependency changes in that PR introduce a new high-severity (or above) vulnerability; it does not
   re-flag vulnerabilities that already exist in `main`'s dependency tree.
-- **Type Drift**: Verifies that changes to shared contract types (`contracts/common/src/lib.rs`) are accompanied by frontend TypeScript updates.
+- **Type Drift**: Runs `scripts/check-contract-event-drift.js` to verify that contract event structs
+  match `docs/architecture/contract-events.md`.
 - **All tests passed**: A single job depending on all the above to provide a unified 'all green' status for branch protection.
   The backend job does use a live Postgres service container (for migrations and integration tests),
   but no job requires real secrets — all credentials are the service container's local defaults.
+
+See [`TESTING.md`](TESTING.md) for the local commands that mirror each job.
 
 [`.github/dependabot.yml`](.github/dependabot.yml) opens weekly update pull requests for npm in
 `frontend/` and `backend/`, the root Cargo workspace, and the GitHub Actions workflows themselves;

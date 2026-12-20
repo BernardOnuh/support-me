@@ -240,3 +240,10 @@ Add an `upgrade` function to contracts that allows an admin to replace the imple
 - v1 → v2 migration example: `README.md` contract table
 - Soroban contract deployment docs: https://developers.stellar.org/docs/build/smart-contracts/deploying-to-testnet
 - Stellar SDK for contract interaction: https://developers.stellar.org/docs/sdk/js
+
+
+## Governance action compatibility: contract repointing
+
+The shared `AdminAction` enum now includes `SetRegistry(Address)` for proposals executed by the `donation` contract. `SetDonationContract(Address)` remains the registry's action for changing its authorized donation contract. The new enum variant is appended so existing Soroban enum discriminants remain stable. The donation contract continues to recognize the legacy `SetDonationContract(Address)` action when executing proposals created before this correction; new donation-contract proposals must use `SetRegistry`.
+
+The event topics are contract-specific: the donation contract emits `registry_chg` when its configured creator registry changes, while `creator-registry` emits `donation_chg` when its authorized donation contract changes. Consumers must filter by both emitting contract ID and topic, and decode the corresponding event fields (`old_registry` / `new_registry` versus `old_donation_contract` / `new_donation_contract`).

@@ -4,13 +4,9 @@ import { notFound } from 'next/navigation';
 import CreatorProfileClient from './CreatorProfileClient';
 import { fetchCreatorSummary, type CreatorSummary } from './creator-summary';
 import { DEFAULT_LOCALE, LOCALE_COOKIE_NAME, isSupportedLocale, type Locale } from '@/lib/locale';
+import { SITE_URL } from '@/lib/site';
 
 type ParamsPromise = Promise<{ username: string }>;
-
-// Mirrors the fallback in components/ShareCard.tsx: there is no shared
-// exported SITE_URL constant (layout.tsx's copy is module-local), and
-// schema.org url/image fields need to be absolute.
-const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://support-mee.vercel.app';
 
 export async function generateMetadata({ params }: { params: ParamsPromise }): Promise<Metadata> {
   const { username } = await params;
@@ -18,7 +14,7 @@ export async function generateMetadata({ params }: { params: ParamsPromise }): P
 
   if (!creator) {
     return {
-      title: status === 'not-found' ? 'Creator not found — SupportMe' : 'Creator profile — SupportMe',
+      title: status === 'not-found' ? 'Creator not found' : 'Creator profile',
       robots: {
         index: false,
         follow: false,

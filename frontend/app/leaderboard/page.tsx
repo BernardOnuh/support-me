@@ -14,9 +14,7 @@ import {
   RefreshIcon,
 } from '@hugeicons/core-free-icons';
 import { Skeleton } from '@/components/Skeleton';
-import { WalletMenu } from '@/components/WalletMenu';
-import { ThemeToggle } from '@/components/ThemeToggle';
-import { TestnetBadge } from '@/components/TestnetBadge';
+import { PublicNav } from '@/components/PublicNav';
 import { useAuth } from '@/context/AuthContext';
 import { API_URL } from '@/lib/api';
 import { explorerAccountUrl } from '@/lib/stellarNetwork';
@@ -114,43 +112,7 @@ export default function LeaderboardPage() {
   return (
     <div className="min-h-screen bg-background">
       {/* Navigation */}
-      <nav
-        aria-label="Main Navigation"
-        style={{ top: 'var(--offline-banner-h, 0px)' }}
-        className="sticky w-full z-50 bg-background border-b-4 border-ink"
-      >
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex justify-between items-center gap-4">
-          <div className="flex items-center gap-2">
-            <Link href="/" className="text-xl sm:text-2xl font-extrabold text-ink shrink-0 tracking-tight font-display">
-              SupportMe
-            </Link>
-            <TestnetBadge />
-          </div>
-          <div className="hidden sm:flex items-center gap-6">
-            <Link href="/discover" className="font-bold text-ink hover:text-primary transition">
-              Discover
-            </Link>
-            <Link href="/leaderboard" className="font-bold text-primary underline underline-offset-4">
-              Leaderboard
-            </Link>
-            {user && (
-              <Link href="/dashboard" className="font-bold text-ink hover:text-primary transition">
-                Dashboard
-              </Link>
-            )}
-          </div>
-          <div className="flex items-center gap-4 shrink-0">
-            <ThemeToggle />
-            {user ? (
-              <WalletMenu />
-            ) : (
-              <Link href="/" className="btn-brutal btn-brutal-primary text-sm sm:text-base">
-                Connect Wallet
-              </Link>
-            )}
-          </div>
-        </div>
-      </nav>
+      <PublicNav />
 
       {/* Main Content */}
       <main id="main-content" className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-14 space-y-8">

@@ -9,7 +9,13 @@ import { Response } from "express";
 import * as jwt from "jsonwebtoken";
 import prisma from "../../prisma";
 import { getJwtSecret } from "../../config";
-import { authMiddleware, generateToken, AuthRequest } from "../../middleware/auth";
+import {
+  authMiddleware,
+  clearDeletedAtCache,
+  forgetUser,
+  generateToken,
+  AuthRequest,
+} from "../../middleware/auth";
 import {
   JWT_ALGORITHM,
   JWT_AUDIENCE,
@@ -234,5 +240,29 @@ describe("authMiddleware (#270, #366)", () => {
 
     expect(result).toBeUndefined();
     expect(Number((jwt.decode(token) as jwt.JwtPayload).id)).toBe(106);
+  });
+
+  it("evicts a single user from deletedAtCache via forgetUser (#666)", async () => {
+    clearDeletedAtCache();
+    mockedPrisma.user.findUnique.mockResolvedValue({ deletedAt: null });
+
+    const tokenA = generateToken(201, null);
+    const tokenB = generateToken(202, null);
+
+    // Seed cache with `null` for both users.
+    expect(await runMiddleware(fakeRequest(tokenA))).toBeUndefined();
+    expect(await runMiddleware(fakeRequest(tokenB))).toBeUndefined();
+    expect(mockedPrisma.user.findUnique).toHaveBeenCalledTimes(2);
+
+    // Evict only user 201 and mark them soft-deleted in the DB.
+    forgetUser(201);
+    mockedPrisma.user.findUnique.mockResolvedValue({ deletedAt: new Date() });
+
+    const errorA = await runMiddleware(fakeRequest(tokenA));
+    expect(errorA).toMatchObject({ statusCode: 401 });
+
+    // User 202 remains cached and does not trigger another DB read.
+    expect(await runMiddleware(fakeRequest(tokenB))).toBeUndefined();
+    expect(mockedPrisma.user.findUnique).toHaveBeenCalledTimes(3);
   });
 });

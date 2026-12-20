@@ -113,6 +113,11 @@ const COMMON_MIRRORS = [
   },
 ];
 
+const REPOINT_EVENT_IDENTITIES = [
+  { file: 'contracts/donation/src/lib.rs', struct: 'RegistryChangedEvent', topic: 'registry_chg' },
+  { file: 'contracts/creator-registry/src/lib.rs', struct: 'DonationContractChangedEvent', topic: 'donation_chg' },
+];
+
 const problems = [];
 const fail = (message) => problems.push(message);
 // Normalise CRLF so the line-oriented parsers below behave the same on a
@@ -532,6 +537,13 @@ function compareFrontendToBus(subscriptions, cases, constants, interfaces) {
 
 function main() {
   const rustEvents = EVENT_SOURCES.flatMap(parseRustEvents);
+  for (const expected of REPOINT_EVENT_IDENTITIES) {
+    const event = rustEvents.find((candidate) => candidate.file === expected.file && candidate.struct === expected.struct);
+    if (!event || event.topic !== expected.topic) {
+      fail(`${expected.file}: expected ${expected.struct} to emit "${expected.topic}".`);
+    }
+  }
+
   const commonStructs = parseCommonStructs();
   const docEvents = parseDocEvents();
   const { interfaces, constants } = parseBus();

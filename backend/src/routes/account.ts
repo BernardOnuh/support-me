@@ -1,12 +1,19 @@
 import { Router, Response, Request } from "express";
 import { Prisma } from "@prisma/client";
 import prisma from "../prisma";
-import { authMiddleware, AuthRequest } from "../middleware/auth";
+import { authMiddleware, AuthRequest, forgetUser } from "../middleware/auth";
 import { asyncHandler } from "../middleware/asyncHandler";
 import { validate } from "../middleware/validate";
 import { deleteAccountSchema } from "../schemas/account";
-import { TooManyRequestsError, UnauthorizedError } from "../errors/AppError";
+import {
+  ReauthenticationRequiredError,
+  TooManyRequestsError,
+  UnauthorizedError,
+} from "../errors/AppError";
+import { rateLimit } from "../middleware/rateLimit";
 import { RateLimiter } from "../services/rateLimiter";
+import { verifyWalletOwnership } from "../services/walletProof";
+import { challenges, clearAuthCookie } from "./auth";
 import { log } from "../lib/logger";
 
 const router = Router();
@@ -16,6 +23,14 @@ export const BATCH_SIZE = 500;
 // Rate-limit exports to 5 per hour per user (#369)
 export const exportRateLimiter = new RateLimiter(5, 60 * 60 * 1000);
 exportRateLimiter.startSweeping();
+
+// Rate-limit account deletion attempts to 5 per hour per user (#675)
+export const deleteRateLimiter = new RateLimiter(5, 60 * 60 * 1000);
+deleteRateLimiter.startSweeping();
+
+// Maximum age (in seconds) of a session token accepted for irreversible
+// account deletion without an inline wallet challenge signature (#675).
+export const ACCOUNT_DELETE_REAUTH_WINDOW_SECONDS = 5 * 60;
 
 function isResponseClosed(res: Response, req?: { aborted?: boolean }): boolean {
   return res.closed || res.destroyed || Boolean(req?.aborted);
@@ -216,10 +231,44 @@ router.get(
 router.post(
   "/delete",
   authMiddleware,
+  rateLimit(
+    deleteRateLimiter,
+    (req) => {
+      const userId = (req as AuthRequest).user?.id;
+      return userId !== undefined ? `delete:${userId}` : undefined;
+    },
+    "account deletion"
+  ),
   validate({ body: deleteAccountSchema }),
   asyncHandler(async (req: AuthRequest, res) => {
     if (!req.user) {
       throw new UnauthorizedError("User not authenticated");
+    }
+
+    const { challengeId, signedMessage } = req.body as {
+      confirm: "DELETE";
+      challengeId?: string;
+      signedMessage?: string;
+    };
+
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    const tokenIat = req.user.iat;
+    const isRecentlyAuthenticated =
+      typeof tokenIat === "number" &&
+      nowSeconds - tokenIat >= -60 &&
+      nowSeconds - tokenIat <= ACCOUNT_DELETE_REAUTH_WINDOW_SECONDS;
+
+    if (signedMessage) {
+      if (!req.user.walletAddress) {
+        throw new ReauthenticationRequiredError(
+          "Recent authentication is required to delete your account. Please sign in again and retry."
+        );
+      }
+      verifyWalletOwnership(challenges, req.user.walletAddress, signedMessage, challengeId);
+    } else if (!isRecentlyAuthenticated) {
+      throw new ReauthenticationRequiredError(
+        "Recent authentication is required to delete your account. Please sign in again or provide a fresh wallet challenge signature."
+      );
     }
 
     const user = await prisma.user.findUnique({
@@ -231,6 +280,8 @@ router.post(
     }
 
     if (user.deletedAt) {
+      forgetUser(user.id);
+      clearAuthCookie(res);
       return res.json({
         deleted: true,
         deletedAt: user.deletedAt,
@@ -285,6 +336,9 @@ router.post(
 
     const results = await prisma.$transaction(operations);
     const updatedUser = results[0] as { deletedAt: Date | null };
+
+    forgetUser(user.id);
+    clearAuthCookie(res);
 
     return res.json({
       deleted: true,

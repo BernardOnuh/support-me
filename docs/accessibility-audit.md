@@ -3,7 +3,7 @@
 **Target Standard:** WCAG 2.1 Level AA  
 **Audited Target:** SupportMe Web Application (`frontend/`)  
 **Core Pages Audited:**
-1. Landing Page (`/` - `frontend/app/page.jsx`)
+1. Landing Page (`/` - `frontend/app/page.tsx`)
 2. Creator Profile (`/[username]` - `frontend/app/[username]/CreatorProfileClient.tsx`)
 3. Creator Dashboard (`/dashboard` - `frontend/app/dashboard/page.tsx`)
 4. Donation & Subscription Flow (`frontend/app/[username]/CreatorProfileClient.tsx`)
@@ -30,10 +30,10 @@ All high-impact and critical findings have been remediated in this branch.
 |---|---|---|---|---|---|
 | **A11Y-01** | Focus States | **Critical** | `frontend/app/globals.css` | Focus outlines suppressed (`outline-none`) without distinct `:focus-visible` indicator (WCAG 2.4.7 Focus Visible, 2.4.11 Focus Appearance). | **Resolved**: Added dedicated `:focus-visible` styles with a 3px high-contrast focus ring (`--focus-ring`) and 2px offset across light and dark modes. |
 | **A11Y-02** | Keyboard Nav | **High** | `frontend/app/layout.tsx` | Missing skip navigation link (WCAG 2.4.1 Bypass Blocks). Keyboard users had to tab through all header links on every page. | **Resolved**: Added a visible-on-focus "Skip to main content" link targeting `#main-content` at the root of `layout.tsx`. |
-| **A11Y-03** | Landmarks | **High** | Core pages (`page.jsx`, `[username]`, `dashboard`, `settings`) | Core application pages lacked `<main id="main-content">` landmark elements (WCAG 1.3.1 Info and Relationships). | **Resolved**: Added `<main id="main-content">` to all core page layouts with appropriate semantic structure. |
-| **A11Y-04** | Landmarks & Semantics | **Medium** | `frontend/components/AppNav.tsx`, `page.jsx` | Multiple `<nav>` elements without distinguishing `aria-label`s (WCAG 1.3.1). | **Resolved**: Added `aria-label="Main Navigation"` to top nav, preserved `aria-label="Mobile Bottom Navigation"` on mobile bottom bar. |
+| **A11Y-03** | Landmarks | **High** | Core pages (`page.tsx`, `[username]`, `dashboard`, `settings`) | Core application pages lacked `<main id="main-content">` landmark elements (WCAG 1.3.1 Info and Relationships). | **Resolved**: Added `<main id="main-content">` to all core page layouts with appropriate semantic structure. |
+| **A11Y-04** | Landmarks & Semantics | **Medium** | `frontend/components/AppNav.tsx`, `page.tsx` | Multiple `<nav>` elements without distinguishing `aria-label`s (WCAG 1.3.1). | **Resolved**: Added `aria-label="Main Navigation"` to top nav, preserved `aria-label="Mobile Bottom Navigation"` on mobile bottom bar. |
 | **A11Y-05** | ARIA Controls | **Medium** | `frontend/components/AppNav.tsx` | Mobile menu hamburger button lacked `aria-controls` referencing drawer ID (WCAG 4.1.2 Name, Role, Value). | **Resolved**: Added `aria-controls="mobile-menu-drawer"` and linked drawer element with `id="mobile-menu-drawer"`. |
-| **A11Y-06** | Color Contrast | **High** | `frontend/app/page.jsx` | Subdued footer text (`text-background/40` on `bg-ink`) produced a contrast ratio of ~4.1:1, failing WCAG 1.4.3 (4.5:1 minimum). | **Resolved**: Updated opacity to `text-background/70` (~10.8:1 contrast ratio) ensuring full compliance. |
+| **A11Y-06** | Color Contrast | **High** | `frontend/app/page.tsx` | Subdued footer text (`text-background/40` on `bg-ink`) produced a contrast ratio of ~4.1:1, failing WCAG 1.4.3 (4.5:1 minimum). | **Resolved**: Updated opacity to `text-background/70` (~10.8:1 contrast ratio) ensuring full compliance. |
 | **A11Y-07** | ARIA States | **Medium** | `frontend/app/[username]/CreatorProfileClient.tsx` | Preset donation buttons (e.g. 5, 10, 25, 50) lacked `aria-pressed` to indicate active selection state (WCAG 4.1.2). | **Resolved**: Added `aria-pressed={donationAmount === preset}` to all preset buttons. |
 | **A11Y-08** | ARIA & Labels | **Medium** | `frontend/components/WalletMenu.tsx` | Wallet menu dropdown trigger button lacked explicit accessible label (WCAG 4.1.2). | **Resolved**: Added `aria-label="Wallet menu"` and `aria-expanded` state. |
 | **A11Y-09** | Dialog Semantics | **Low** | `frontend/components/ShareModal.tsx` | Modal dialog accessibility verification (WCAG 2.1.2 No Keyboard Trap, 2.4.3 Focus Order). | **Verified**: Verified `role="dialog"`, `aria-modal="true"`, `aria-labelledby`, and `Escape` key listeners are in place. |

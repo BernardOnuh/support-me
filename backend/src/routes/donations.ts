@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { Donation, Goal, Prisma } from "@prisma/client";
+import { Donation, Prisma } from "@prisma/client";
 import prisma from "../prisma";
 import { asyncHandler } from "../middleware/asyncHandler";
 import { validate } from "../middleware/validate";
@@ -8,12 +8,6 @@ import {
   donationTxHashParamSchema,
   listDonationsQuerySchema,
 } from "../schemas/donations";
-import {
-  notifyDonationConfirmation,
-  notifyDonationReceived,
-  notifyGoalsReached,
-} from "../services/donationNotifications";
-import { applyDonationToGoals } from "../services/goalService";
 import {
   BadRequestError,
   NotFoundError,
@@ -156,15 +150,9 @@ router.post(
     // server-side verification paths (the event listener / subscription
     // executor) may set verified: true. A reported donation is stored
     // provisional and excluded from verified-only aggregates until it is
-    // corroborated on-chain.
-    const verified = false;
-
-    // Tracks whether this request is the one that actually inserted the
-    // donation row, as opposed to an idempotent replay returning the
-    // original. Notifications must only fire once, on the real insert —
-    // not on every retry a client makes with the same Idempotency-Key.
-    let isNewDonation = false;
-    let reachedGoals: Goal[] = [];
+    // corroborated on-chain. Goal progress and email notifications are
+    // applied by reconcileDonation in services/sorobanEventListener.ts
+    // after that verification, never from this client report.
 
     const record = async (client: Prisma.TransactionClient): Promise<Donation> => {
       // Cap per-request cleanup to a small batch size to avoid unbounded write load/lock contention
@@ -216,7 +204,7 @@ router.post(
           onChainEventId,
           operationIndex,
           eventIndex,
-          verified,
+          verified: false,
           currencyAccepted: true,
         },
       });
@@ -228,16 +216,6 @@ router.post(
           requestHash,
         },
       });
-      // Only a client-reported row that is already verified (no transaction
-      // hash — see the `verified` computation above) may touch goal progress.
-      // A hash-bearing report is provisional (#260): the Soroban listener is
-      // the only writer allowed to verify it and, in doing so, apply it to
-      // goals and send notifications exactly once. Applying here would let an
-      // unauthenticated caller inflate goal progress and trigger emails.
-      if (verified) {
-        reachedGoals = await applyDonationToGoals(client, creator.id, currency, amount);
-        isNewDonation = true;
-      }
       return donation;
     };
 
@@ -276,41 +254,6 @@ router.post(
       } else {
         throw error;
       }
-    }
-
-    // The donation is already committed; an email-provider outage must
-    // never make the request fail or look like the donation didn't go
-    // through. Each notification is independent (allSettled, not
-    // Promise.all) so the creator's email failing doesn't skip the
-    // supporter's, and each failure is logged individually.
-    // Run notifications in the background so response time doesn't depend on email provider (#275)
-    if (isNewDonation) {
-      setImmediate(async () => {
-        const [creatorResult, supporterResult] = await Promise.allSettled([
-          notifyDonationReceived(donation),
-          notifyDonationConfirmation(donation),
-        ]);
-        if (creatorResult.status === "rejected") {
-          console.error(
-            `Donation-received email failed for donation ${donation.id}:`,
-            (creatorResult.reason as Error).message
-          );
-        }
-        if (supporterResult.status === "rejected") {
-          console.error(
-            `Donation-confirmation email failed for donation ${donation.id}:`,
-            (supporterResult.reason as Error).message
-          );
-        }
-        try {
-          await notifyGoalsReached(reachedGoals);
-        } catch (error) {
-          console.error(
-            `Goals-reached notification failed for donation ${donation.id}:`,
-            (error as Error).message
-          );
-        }
-      });
     }
 
     return res.status(201).json(donation);

@@ -112,6 +112,31 @@ export function themeContrastIssues(theme: ProfileTheme): string[] {
   return issues;
 }
 
+const isKnownKey = <T extends object>(map: T, key: unknown): key is keyof T =>
+  typeof key === 'string' && Object.hasOwn(map, key);
+
+/**
+ * Turns whatever the API sent as a creator's theme into a theme the client can
+ * safely render. The backend can be newer than this client, or a row can be
+ * edited by hand, so a font or layout we do not know (or a malformed color)
+ * falls back to its default instead of crashing the public profile. A missing
+ * or non-object theme is `null`, i.e. the default design.
+ */
+export function normalizeTheme(raw: unknown): ProfileTheme | null {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const input = raw as Record<string, unknown>;
+  return {
+    backgroundColor: typeof input.backgroundColor === 'string' && isHexColor(input.backgroundColor)
+      ? input.backgroundColor
+      : DEFAULT_THEME.backgroundColor,
+    accentColor: typeof input.accentColor === 'string' && isHexColor(input.accentColor)
+      ? input.accentColor
+      : DEFAULT_THEME.accentColor,
+    font: isKnownKey(THEME_FONTS, input.font) ? input.font : DEFAULT_THEME.font,
+    layout: isKnownKey(THEME_LAYOUTS, input.layout) ? input.layout : DEFAULT_THEME.layout,
+  };
+}
+
 export const sameTheme = (a: ProfileTheme, b: ProfileTheme): boolean =>
   a.backgroundColor.toLowerCase() === b.backgroundColor.toLowerCase() &&
   a.accentColor.toLowerCase() === b.accentColor.toLowerCase() &&

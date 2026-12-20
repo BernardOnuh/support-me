@@ -148,8 +148,11 @@ describe("SorobanEventListener event processing & reconciliation", () => {
     jest.clearAllMocks();
   });
 
-  it("processes 'donated' event with token and emits DONATION_EVENT", async () => {
-    const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+  it("processes 'donated' event with token and emits DONATION_EVENT after persistence", async () => {
+    mockedPrisma.creator.findFirst.mockResolvedValue({ id: 7 });
+    mockedPrisma.donation.findFirst.mockResolvedValue(null);
+    mockedPrisma.donation.create.mockResolvedValue({ id: 1, creatorId: 7 });
+
     const emittedEvents: DonationEvent[] = [];
     const handler = (evt: DonationEvent) => emittedEvents.push(evt);
     eventBus.on(DONATION_EVENT, handler);
@@ -174,27 +177,32 @@ describe("SorobanEventListener event processing & reconciliation", () => {
       }),
     };
 
-    const handled = await sorobanEventListener.processEvent(rawEvent);
+    try {
+      const handled = await sorobanEventListener.processEvent(rawEvent);
 
-    expect(handled).toBe(true);
-    expect(emittedEvents.length).toBe(1);
-    expect(emittedEvents[0]).toMatchObject({
-      donor: "GDONOR123",
-      creator: "GCREATOR456",
-      token: "CUSDC...",
-      amount: "1500000000",
-      memo: "Coffee for dev",
-      timestamp: 1713182400,
-      ledger: 1050,
-      txHash: "tx_hash_donated_123",
-      donationId: 10,
-    });
-
-    eventBus.off(DONATION_EVENT, handler);
-    warn.mockRestore();
+      expect(handled).toBe(true);
+      expect(emittedEvents.length).toBe(1);
+      expect(emittedEvents[0]).toMatchObject({
+        donor: "GDONOR123",
+        creator: "GCREATOR456",
+        token: "CUSDC...",
+        amount: "1500000000",
+        memo: "Coffee for dev",
+        timestamp: 1713182400,
+        ledger: 1050,
+        txHash: "tx_hash_donated_123",
+        donationId: 10,
+      });
+    } finally {
+      eventBus.off(DONATION_EVENT, handler);
+    }
   });
 
   it("processes recurring 'donated' event with subscription_id and reconciles subscription state", async () => {
+    mockedPrisma.creator.findFirst.mockResolvedValue({ id: 7 });
+    mockedPrisma.donation.findFirst.mockResolvedValue(null);
+    mockedPrisma.donation.create.mockResolvedValue({ id: 2, creatorId: 7 });
+
     const emittedEvents: DonationEvent[] = [];
     const handler = (evt: DonationEvent) => emittedEvents.push(evt);
     eventBus.on(DONATION_EVENT, handler);
@@ -219,29 +227,31 @@ describe("SorobanEventListener event processing & reconciliation", () => {
       }),
     };
 
-    const handled = await sorobanEventListener.processEvent(rawEvent);
+    try {
+      const handled = await sorobanEventListener.processEvent(rawEvent);
 
-    expect(handled).toBe(true);
-    expect(emittedEvents.length).toBe(1);
-    expect(emittedEvents[0]).toMatchObject({
-      donor: "GSUPPORTER",
-      creator: "GCREATOR",
-      amount: "500000000",
-      donationId: 11,
-      subscriptionId: 42,
-    });
+      expect(handled).toBe(true);
+      expect(emittedEvents.length).toBe(1);
+      expect(emittedEvents[0]).toMatchObject({
+        donor: "GSUPPORTER",
+        creator: "GCREATOR",
+        amount: "500000000",
+        donationId: 11,
+        subscriptionId: 42,
+      });
 
-    expect(prisma.subscription.updateMany).toHaveBeenCalledWith({
-      where: { onChainId: 42 },
-      data: {
-        lastChargeTxHash: "tx_hash_donated_sub_123",
-        lastChargedAt: new Date(1713182500 * 1000),
-        lastError: null,
-        failureCount: 0,
-      },
-    });
-
-    eventBus.off(DONATION_EVENT, handler);
+      expect(prisma.subscription.updateMany).toHaveBeenCalledWith({
+        where: { onChainId: 42 },
+        data: {
+          lastChargeTxHash: "tx_hash_donated_sub_123",
+          lastChargedAt: new Date(1713182500 * 1000),
+          lastError: null,
+          failureCount: 0,
+        },
+      });
+    } finally {
+      eventBus.off(DONATION_EVENT, handler);
+    }
   });
 
   it("processes 'subscribed' event with schedule details and emits SUBSCRIPTION_CREATED_EVENT", async () => {
@@ -485,7 +495,8 @@ describe("SorobanEventListener donated reconciliation (#259)", () => {
     mockedPrisma.creator.findFirst.mockResolvedValue(null);
   });
 
-  it("creates and verifies a Donation row for an event with no client report", async () => {
+  it("creates and verifies a Donation row and emits DONATION_EVENT only after persistence (#259, #678)", async () => {
+    const order: string[] = [];
     mockedPrisma.creator.findFirst.mockResolvedValue({ id: 7 });
     mockedPrisma.donation.findFirst.mockResolvedValue(null);
     const created = {
@@ -498,34 +509,51 @@ describe("SorobanEventListener donated reconciliation (#259)", () => {
       transactionHash: "tx_hash_donated_123",
       createdAt: new Date("2026-08-01T00:00:00.000Z"),
     };
-    mockedPrisma.donation.create.mockResolvedValue(created);
-
-    const handled = await sorobanEventListener.processEvent(donatedRawEvent());
-    await flushNotifications();
-
-    expect(handled).toBe(true);
-    // Stroops are converted to whole units (1500000000 / 1e7) and the row is
-    // written already verified.
-    expect(mockedPrisma.donation.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        creatorId: 7,
-        senderAddress: "GDONOR123",
-        amount: 150,
-        currency: "XLM",
-        transactionHash: "tx_hash_donated_123",
-        rpcEventId: "0000000000001050-00000",
-        verified: true,
-        currencyAccepted: true,
-      }),
+    mockedPrisma.donation.create.mockImplementationOnce(async () => {
+      order.push("db.create");
+      return created;
     });
-    // The donation is applied to the creator's goals exactly once ...
-    expect(mockedPrisma.goal.findMany).toHaveBeenCalledWith({
-      where: { creatorId: 7, currency: "XLM", status: "ACTIVE" },
-    });
-    // ... and the donation/goal notices fire once.
-    expect(mockedNotifyReceived).toHaveBeenCalledTimes(1);
-    expect(mockedNotifyConfirmation).toHaveBeenCalledTimes(1);
-    expect(mockedNotifyGoalsReached).toHaveBeenCalledTimes(1);
+
+    const emittedEvents: DonationEvent[] = [];
+    const handler = (evt: DonationEvent) => {
+      order.push("sse.emit");
+      emittedEvents.push(evt);
+    };
+    eventBus.on(DONATION_EVENT, handler);
+
+    try {
+      const handled = await sorobanEventListener.processEvent(donatedRawEvent());
+      await flushNotifications();
+
+      expect(handled).toBe(true);
+      // SSE event fires strictly after the verified donation row is persisted.
+      expect(order).toEqual(["db.create", "sse.emit"]);
+      expect(emittedEvents).toHaveLength(1);
+      // Stroops are converted to whole units (1500000000 / 1e7) and the row is
+      // written already verified.
+      expect(mockedPrisma.donation.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          creatorId: 7,
+          senderAddress: "GDONOR123",
+          amount: 150,
+          currency: "XLM",
+          transactionHash: "tx_hash_donated_123",
+          rpcEventId: "0000000000001050-00000",
+          verified: true,
+          currencyAccepted: true,
+        }),
+      });
+      // The donation is applied to the creator's goals exactly once ...
+      expect(mockedPrisma.goal.findMany).toHaveBeenCalledWith({
+        where: { creatorId: 7, currency: "XLM", status: "ACTIVE" },
+      });
+      // ... and the donation/goal notices fire once.
+      expect(mockedNotifyReceived).toHaveBeenCalledTimes(1);
+      expect(mockedNotifyConfirmation).toHaveBeenCalledTimes(1);
+      expect(mockedNotifyGoalsReached).toHaveBeenCalledTimes(1);
+    } finally {
+      eventBus.off(DONATION_EVENT, handler);
+    }
   });
 
   it("keeps an on-chain donation and flags it when the creator has disabled its currency", async () => {
@@ -550,10 +578,14 @@ describe("SorobanEventListener donated reconciliation (#259)", () => {
     });
   });
 
-  it("verifies a pending client report and backfills the authoritative event data", async () => {
+  it("verifies a pending client report, backfills authoritative data, and emits DONATION_EVENT after update (#259, #678)", async () => {
+    const order: string[] = [];
     mockedPrisma.creator.findFirst.mockResolvedValue({ id: 7 });
     mockedPrisma.donation.findFirst.mockResolvedValue({ id: 5, verified: false });
-    mockedPrisma.donation.updateMany.mockResolvedValue({ count: 1 });
+    mockedPrisma.donation.updateMany.mockImplementationOnce(async () => {
+      order.push("db.verify");
+      return { count: 1 };
+    });
     mockedPrisma.donation.findUniqueOrThrow.mockResolvedValue({
       id: 5,
       creatorId: 7,
@@ -564,53 +596,134 @@ describe("SorobanEventListener donated reconciliation (#259)", () => {
       createdAt: new Date("2026-08-01T00:00:00.000Z"),
     });
 
-    await sorobanEventListener.processEvent(donatedRawEvent());
-    await flushNotifications();
+    const emittedEvents: DonationEvent[] = [];
+    const handler = (evt: DonationEvent) => {
+      order.push("sse.emit");
+      emittedEvents.push(evt);
+    };
+    eventBus.on(DONATION_EVENT, handler);
 
-    // The conditional guard (`verified: false`) is what makes the flip
-    // atomic, so a concurrent reconciliation can't apply the row twice.
-    expect(mockedPrisma.donation.updateMany).toHaveBeenCalledWith({
-      where: { id: 5, verified: false },
-      data: expect.objectContaining({
-        verified: true,
-        rpcEventId: "0000000000001050-00000",
-        amount: 150,
-        currency: "XLM",
-        currencyAccepted: true,
-      }),
-    });
-    expect(mockedPrisma.donation.create).not.toHaveBeenCalled();
-    expect(mockedPrisma.goal.findMany).toHaveBeenCalledTimes(1);
-    expect(mockedNotifyReceived).toHaveBeenCalledTimes(1);
+    try {
+      await sorobanEventListener.processEvent(donatedRawEvent());
+      await flushNotifications();
+
+      // The conditional guard (`verified: false`) is what makes the flip
+      // atomic, so a concurrent reconciliation can't apply the row twice.
+      expect(mockedPrisma.donation.updateMany).toHaveBeenCalledWith({
+        where: { id: 5, verified: false },
+        data: expect.objectContaining({
+          verified: true,
+          rpcEventId: "0000000000001050-00000",
+          amount: 150,
+          currency: "XLM",
+          currencyAccepted: true,
+        }),
+      });
+      expect(order).toEqual(["db.verify", "sse.emit"]);
+      expect(emittedEvents).toHaveLength(1);
+      expect(mockedPrisma.donation.create).not.toHaveBeenCalled();
+      expect(mockedPrisma.goal.findMany).toHaveBeenCalledTimes(1);
+      expect(mockedNotifyReceived).toHaveBeenCalledTimes(1);
+    } finally {
+      eventBus.off(DONATION_EVENT, handler);
+    }
   });
 
-  it("treats a replay of an already-verified event as a no-op", async () => {
+  it("treats a replay of an already-verified event as a no-op and does not emit DONATION_EVENT (#259, #678)", async () => {
     mockedPrisma.creator.findFirst.mockResolvedValue({ id: 7 });
     mockedPrisma.donation.findFirst.mockResolvedValue({ id: 5, verified: true });
 
-    await sorobanEventListener.processEvent(donatedRawEvent());
-    await flushNotifications();
+    const emittedEvents: DonationEvent[] = [];
+    const handler = (evt: DonationEvent) => emittedEvents.push(evt);
+    eventBus.on(DONATION_EVENT, handler);
 
-    expect(mockedPrisma.donation.create).not.toHaveBeenCalled();
-    expect(mockedPrisma.donation.updateMany).toHaveBeenCalledWith({
-      where: { id: 5, verified: true },
-      data: { currencyAccepted: true },
-    });
-    // No double-counting: neither goals nor notifications are touched.
-    expect(mockedPrisma.goal.findMany).not.toHaveBeenCalled();
-    expect(mockedNotifyReceived).not.toHaveBeenCalled();
-    expect(mockedNotifyGoalsReached).not.toHaveBeenCalled();
+    try {
+      await sorobanEventListener.processEvent(donatedRawEvent());
+      await flushNotifications();
+
+      expect(mockedPrisma.donation.create).not.toHaveBeenCalled();
+      expect(mockedPrisma.donation.updateMany).toHaveBeenCalledWith({
+        where: { id: 5, verified: true },
+        data: { currencyAccepted: true },
+      });
+      // No double-counting and no duplicate SSE broadcast.
+      expect(emittedEvents).toHaveLength(0);
+      expect(mockedPrisma.goal.findMany).not.toHaveBeenCalled();
+      expect(mockedNotifyReceived).not.toHaveBeenCalled();
+      expect(mockedNotifyGoalsReached).not.toHaveBeenCalled();
+    } finally {
+      eventBus.off(DONATION_EVENT, handler);
+    }
   });
 
-  it("skips (with a warning) an event for an unknown creator wallet", async () => {
+  it("skips (with a warning) an event for an unknown creator wallet without emitting DONATION_EVENT (#678)", async () => {
     const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
     mockedPrisma.creator.findFirst.mockResolvedValue(null);
 
-    await sorobanEventListener.processEvent(donatedRawEvent());
+    const emittedEvents: DonationEvent[] = [];
+    const handler = (evt: DonationEvent) => emittedEvents.push(evt);
+    eventBus.on(DONATION_EVENT, handler);
 
-    expect(mockedPrisma.donation.create).not.toHaveBeenCalled();
-    expect(mockedPrisma.donation.findFirst).not.toHaveBeenCalled();
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("unknown creator wallet"));
-    warn.mockRestore();
+    try {
+      await sorobanEventListener.processEvent(donatedRawEvent());
+
+      expect(emittedEvents).toHaveLength(0);
+      expect(mockedPrisma.donation.create).not.toHaveBeenCalled();
+      expect(mockedPrisma.donation.findFirst).not.toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("unknown creator wallet"));
+    } finally {
+      eventBus.off(DONATION_EVENT, handler);
+      warn.mockRestore();
+    }
+  });
+
+  it("does not emit DONATION_EVENT when reconciliation skips a CHECK constraint violation (#678)", async () => {
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    mockedPrisma.creator.findFirst.mockResolvedValue({ id: 7 });
+    mockedPrisma.donation.findFirst.mockResolvedValue(null);
+    mockedPrisma.donation.create.mockRejectedValue(
+      Object.assign(new Error('violates check constraint "Donation_amount_positive"'), {
+        code: "23514",
+      })
+    );
+
+    const emittedEvents: DonationEvent[] = [];
+    const handler = (evt: DonationEvent) => emittedEvents.push(evt);
+    eventBus.on(DONATION_EVENT, handler);
+
+    try {
+      const handled = await sorobanEventListener.processEvent(donatedRawEvent());
+
+      expect(handled).toBe(true);
+      expect(emittedEvents).toHaveLength(0);
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining("skipping donated event"),
+        expect.stringContaining("Donation_amount_positive")
+      );
+    } finally {
+      eventBus.off(DONATION_EVENT, handler);
+      warn.mockRestore();
+    }
+  });
+
+  it("does not emit DONATION_EVENT when a concurrent reconciliation already verified the row (#678)", async () => {
+    mockedPrisma.creator.findFirst.mockResolvedValue({ id: 7 });
+    mockedPrisma.donation.findFirst.mockResolvedValue({ id: 5, verified: false });
+    mockedPrisma.donation.updateMany.mockResolvedValue({ count: 0 });
+
+    const emittedEvents: DonationEvent[] = [];
+    const handler = (evt: DonationEvent) => emittedEvents.push(evt);
+    eventBus.on(DONATION_EVENT, handler);
+
+    try {
+      await sorobanEventListener.processEvent(donatedRawEvent());
+      await flushNotifications();
+
+      expect(emittedEvents).toHaveLength(0);
+      expect(mockedPrisma.donation.findUniqueOrThrow).not.toHaveBeenCalled();
+      expect(mockedNotifyReceived).not.toHaveBeenCalled();
+    } finally {
+      eventBus.off(DONATION_EVENT, handler);
+    }
   });
 });

@@ -2,7 +2,6 @@
 
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
-import * as StellarSdk from '@stellar/stellar-sdk';
 import { useAuth } from '@/context/AuthContext';
 import { useCreator } from '@/context/CreatorContext';
 import { ProtectedRoute } from '@/components/ProtectedRoute';
@@ -13,7 +12,14 @@ import { useNgnRate } from '@/lib/useNgnRate';
 import { usePrices } from '@/lib/usePrices';
 import { API_URL } from '@/lib/api';
 import { fundWithFriendbot } from '@/lib/contract';
-import { horizonServer } from '@/lib/stellarNetwork';
+import {
+  compareDecimals,
+  formatBalance,
+  isPositiveDecimal,
+  loadBalances,
+  trimDecimal,
+  type BalanceSpec,
+} from '@/lib/balances';
 
 
 const NIGERIAN_BANKS = [
@@ -22,6 +28,19 @@ const NIGERIAN_BANKS = [
 ];
 
 type Stage = 'form' | 'processing' | 'done';
+
+// Same matching rules as before: native XLM, and USDC from the configured
+// issuer (any issuer when none is configured).
+const BALANCE_SPECS: readonly BalanceSpec[] = [
+  { code: 'XLM', match: (b) => b.asset_type === 'native' },
+  {
+    code: 'USDC',
+    match: (b) => {
+      const usdcIssuer = process.env.NEXT_PUBLIC_USDC_ISSUER;
+      return 'asset_code' in b && b.asset_code === 'USDC' && (!usdcIssuer || b.asset_issuer === usdcIssuer);
+    },
+  },
+];
 
 export default function WithdrawPage() {
   const { user, token } = useAuth();
@@ -47,30 +66,23 @@ export default function WithdrawPage() {
   const [accountName, setAccountName] = useState<string | null>(null);
   const [verifyError, setVerifyError] = useState<string | null>(null);
 
+  /** Stores freshly loaded balances (exact Horizon decimal strings, never rounded). */
+  const applyBalances = (next: Awaited<ReturnType<typeof loadBalances>>) => {
+    setIsUnfunded(false);
+    const xlm = next.XLM ?? '0';
+    const usdc = next.USDC ?? null;
+    setXlmBalance(xlm);
+    setUsdcBalance(usdc);
+    // If creator only holds XLM (no USDC balance), automatically select XLM for convenience
+    if (!isPositiveDecimal(usdc) && isPositiveDecimal(xlm)) {
+      setCurrency('XLM');
+    }
+  };
+
   useEffect(() => {
     if (!walletAddress) { setBalancesLoading(false); return; }
-    horizonServer.loadAccount(walletAddress)
-      .then((account) => {
-        setIsUnfunded(false);
-        const native = account.balances.find(
-          (b): b is StellarSdk.Horizon.HorizonApi.BalanceLineNative => b.asset_type === 'native'
-        );
-        const xlm = native ? Math.round(parseFloat(native.balance)).toString() : '0';
-        setXlmBalance(xlm);
-
-        const usdcIssuer = process.env.NEXT_PUBLIC_USDC_ISSUER;
-        const usdc = account.balances.find(
-          (b): b is StellarSdk.Horizon.HorizonApi.BalanceLineAsset =>
-            'asset_code' in b && b.asset_code === 'USDC' && (!usdcIssuer || b.asset_issuer === usdcIssuer)
-        );
-        const usdcBal = usdc ? Math.round(parseFloat(usdc.balance)).toString() : null;
-        setUsdcBalance(usdcBal);
-
-        // If creator only holds XLM (no USDC balance), automatically select XLM for convenience
-        if ((!usdcBal || parseFloat(usdcBal) === 0) && parseFloat(xlm) > 0) {
-          setCurrency('XLM');
-        }
-      })
+    loadBalances(walletAddress, BALANCE_SPECS)
+      .then(applyBalances)
       .catch((err) => {
         const message = (err as Error)?.message || '';
         if (/not found|404|account does not exist/i.test(message)) {
@@ -90,9 +102,8 @@ export default function WithdrawPage() {
   const NGN_PER_XLM = Math.round(xlmPriceUsd * NGN_PER_USDC);
   const effectiveRate = currency === 'USDC' ? NGN_PER_USDC : NGN_PER_XLM;
   const naira = amount ? Number(amount) * effectiveRate : 0;
-  const availableUsdc = usdcBalance != null ? parseFloat(usdcBalance) : 0;
-  const availableXlm = xlmBalance != null ? parseFloat(xlmBalance) : 0;
-  const availableSelected = currency === 'USDC' ? availableUsdc : availableXlm;
+  // Exact decimal strings from Horizon; amounts are compared without floats.
+  const availableSelected = (currency === 'USDC' ? usdcBalance : xlmBalance) ?? '0';
 
   const handleFundWithFriendbot = async () => {
     if (!walletAddress) return;
@@ -101,25 +112,7 @@ export default function WithdrawPage() {
       await fundWithFriendbot(walletAddress);
       notify.success('Wallet funded successfully!');
       // Reload balances
-      const account = await horizonServer.loadAccount(walletAddress);
-      setIsUnfunded(false);
-      const native = account.balances.find(
-        (b): b is StellarSdk.Horizon.HorizonApi.BalanceLineNative => b.asset_type === 'native'
-      );
-      const xlm = native ? Math.round(parseFloat(native.balance)).toString() : '0';
-      setXlmBalance(xlm);
-
-      const usdcIssuer = process.env.NEXT_PUBLIC_USDC_ISSUER;
-      const usdc = account.balances.find(
-        (b): b is StellarSdk.Horizon.HorizonApi.BalanceLineAsset =>
-          'asset_code' in b && b.asset_code === 'USDC' && (!usdcIssuer || b.asset_issuer === usdcIssuer)
-      );
-      const usdcBal = usdc ? Math.round(parseFloat(usdc.balance)).toString() : null;
-      setUsdcBalance(usdcBal);
-
-      if ((!usdcBal || parseFloat(usdcBal) === 0) && parseFloat(xlm) > 0) {
-        setCurrency('XLM');
-      }
+      applyBalances(await loadBalances(walletAddress, BALANCE_SPECS));
     } catch (err) {
       notify.error('Failed to fund wallet', (err as Error).message);
     } finally {
@@ -172,13 +165,14 @@ export default function WithdrawPage() {
     setError(null);
     const n = Number(amount);
     if (!Number.isFinite(n) || n <= 0) { setError('Enter an amount greater than zero.'); return; }
-    if (currency === 'USDC' && usdcBalance !== null && n > availableUsdc) {
-      setError('Amount exceeds your available USDC balance.');
-      return;
-    }
-    if (currency === 'XLM' && xlmBalance !== null && n > availableXlm) {
-      setError('Amount exceeds your available XLM balance.');
-      return;
+    const selectedBalance = currency === 'USDC' ? usdcBalance : xlmBalance;
+    if (selectedBalance !== null) {
+      const comparison = compareDecimals(amount, selectedBalance);
+      if (comparison === null) { setError('Enter the amount as a plain number, like 12.5.'); return; }
+      if (comparison === 1) {
+        setError(`Amount exceeds your available ${currency} balance.`);
+        return;
+      }
     }
     if (!/^\d{10}$/.test(accountNo)) { setError('Enter a valid 10-digit account number.'); return; }
     if (!bank) { setError('Select your bank.'); return; }
@@ -281,10 +275,10 @@ export default function WithdrawPage() {
             ) : (
               <div className="flex flex-wrap gap-x-6 gap-y-1">
                 <span className="text-xl font-extrabold text-ink tabular-nums">
-                  {isUnfunded ? 'Not funded' : (xlmBalance != null ? Number(xlmBalance).toLocaleString() : '—')} <span className="text-base font-bold text-ink/70">XLM</span>
+                  {isUnfunded ? 'Not funded' : formatBalance(xlmBalance)} <span className="text-base font-bold text-ink/70">XLM</span>
                 </span>
                 <span className="text-xl font-extrabold text-ink tabular-nums">
-                  {isUnfunded ? 'Not funded' : (usdcBalance != null ? Number(usdcBalance).toLocaleString() : '—')} <span className="text-base font-bold text-ink/70">USDC</span>
+                  {isUnfunded ? 'Not funded' : formatBalance(usdcBalance)} <span className="text-base font-bold text-ink/70">USDC</span>
                 </span>
               </div>
             )}
@@ -349,7 +343,7 @@ export default function WithdrawPage() {
                   >
                     <span>XLM</span>
                     <span className="text-xs opacity-75 font-normal">
-                      {isUnfunded ? 'Not funded' : (xlmBalance != null ? `${Number(xlmBalance).toLocaleString()} XLM` : '—')}
+                      {isUnfunded ? 'Not funded' : (xlmBalance != null ? `${formatBalance(xlmBalance)} XLM` : '—')}
                     </span>
                   </button>
                   <button
@@ -364,7 +358,7 @@ export default function WithdrawPage() {
                   >
                     <span>USDC</span>
                     <span className="text-xs opacity-75 font-normal">
-                      {isUnfunded ? 'Not funded' : (usdcBalance != null ? `${Number(usdcBalance).toLocaleString()} USDC` : '—')}
+                      {isUnfunded ? 'Not funded' : (usdcBalance != null ? `${formatBalance(usdcBalance)} USDC` : '—')}
                     </span>
                   </button>
                 </div>
@@ -375,13 +369,13 @@ export default function WithdrawPage() {
                   <label className="block text-sm font-bold text-ink" htmlFor="amt">
                     Amount ({currency})
                   </label>
-                  {availableSelected > 0 && (
+                  {isPositiveDecimal(availableSelected) && (
                     <button
                       type="button"
-                      onClick={() => setAmount(String(availableSelected))}
+                      onClick={() => setAmount(trimDecimal(availableSelected))}
                       className="text-xs font-bold text-primary hover:underline"
                     >
-                      Use max ({availableSelected.toLocaleString()} {currency})
+                      Use max ({formatBalance(availableSelected)} {currency})
                     </button>
                   )}
                 </div>

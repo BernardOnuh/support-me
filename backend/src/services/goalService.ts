@@ -181,8 +181,11 @@ export function formatGoalPeriodAmounts<T extends { raised: MoneyValue; targetAm
 
 /** Only exported for tests — the scheduler in goalResetScheduler.ts is the real caller. */
 export async function resetDueGoals(now: Date = new Date()): Promise<number> {
+  // Only ACTIVE recurring goals reset on schedule (#673). A recurring goal the
+  // creator manually marked COMPLETED or EXPIRED via PUT /api/goals/:id must
+  // stay closed rather than being silently reactivated at the next boundary.
   const due = await prisma.goal.findMany({
-    where: { recurring: true, currentPeriodEnd: { lte: now } },
+    where: { recurring: true, status: "ACTIVE", currentPeriodEnd: { lte: now } },
   });
 
   let resetCount = 0;
@@ -210,15 +213,16 @@ export async function resetDueGoals(now: Date = new Date()): Promise<number> {
 
     const didReset = await prisma.$transaction(async (tx) => {
       // Claim the period with the same due-condition the findMany used
-      // (issue #262): a second scheduler tick that raced this one re-checks
-      // the condition after taking the row lock, finds currentPeriodEnd
-      // already rolled forward, and matches zero rows — the period can't
-      // advance twice. The row lock is held until commit, so no donation
-      // increment can land between reading the final amount below and
-      // zeroing it: a racing donation counts toward either the finished
-      // period or the fresh one, and is never lost.
+      // (issue #262, #673): a second scheduler tick that raced this one — or
+      // a creator closing the goal via PUT /api/goals/:id in the meantime —
+      // causes the re-check after taking the row lock to match zero rows, so
+      // the period can't advance twice and a closed goal is never reactivated.
+      // The row lock is held until commit, so no donation increment can land
+      // between reading the final amount below and zeroing it: a racing
+      // donation counts toward either the finished period or the fresh one,
+      // and is never lost.
       const claimed = await tx.goal.updateMany({
-        where: { id: goal.id, recurring: true, currentPeriodEnd: { lte: now } },
+        where: { id: goal.id, recurring: true, status: "ACTIVE", currentPeriodEnd: { lte: now } },
         data: { currentPeriodEnd: nextEnd },
       });
       if (claimed.count === 0) return false;
@@ -250,7 +254,7 @@ export async function resetDueGoals(now: Date = new Date()): Promise<number> {
       });
       await tx.goal.update({
         where: { id: goal.id },
-        data: { currentAmount: 0, status: "ACTIVE" },
+        data: { currentAmount: 0 },
       });
       return true;
     });

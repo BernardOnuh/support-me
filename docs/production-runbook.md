@@ -113,7 +113,7 @@ enable them. Builds without all three values skip source-map uploads.
 
 - Check Railway logs for database connection errors
 - Monitor Railway database status
-- Test database connectivity: `npx prisma db push --skip-generate` (from local)
+- Test database connectivity: `npx prisma migrate status` (from local)
 
 ### Response Steps
 
@@ -135,13 +135,15 @@ enable them. Builds without all three values skip source-map uploads.
 4. **If Connection String is Invalid**
    - Update `DATABASE_URL` in Railway environment variables
    - Restart the backend service
-   - Run `npx prisma db push` to verify schema is intact
+   - Run `npx prisma migrate status` to verify the schema is intact and up to
+     date; if it isn't, run `npx prisma migrate deploy` — never `db push`,
+     which doesn't record migration history
 
 5. **Check Database Schema**
 
    ```bash
    # From backend directory
-   npx prisma db push --skip-generate
+   npx prisma migrate status
    ```
 
 6. **Verify Recovery**
@@ -296,9 +298,11 @@ enable them. Builds without all three values skip source-map uploads.
      - Check `docs/database-backups.md` for restore procedures
      - Restore from backup if schema is corrupted
      - Revert the migration in code
-   - If using `prisma db push` (no migrations):
-     - Revert schema changes in `prisma/schema.prisma`
-     - Run `npx prisma db push` to restore previous schema
+     - Never run `npx prisma db push` against the production database to
+       "fix" this — it doesn't record changes in `_prisma_migrations` and
+       can drop or skip constraints the checked-in migrations declare (e.g.
+       the partial unique index on `Creator.walletAddress`). Roll forward
+       with a new migration (`npx prisma migrate deploy`) instead.
 
 4. **Environment Variable Issues**
    - Check Railway environment variables for recent changes
@@ -559,7 +563,7 @@ railway logs
 
 ```bash
 cd backend
-npx prisma db push --skip-generate
+npx prisma migrate status
 ```
 
 ### RPC Connectivity Test

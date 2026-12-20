@@ -125,6 +125,10 @@ model Creator {
   goals         Goal[]
 
   @@index([walletAddress])
+  // Public discovery (GET /api/creators?sort=newest) and sitemap queries
+  // (/sitemap.xml, /sitemap-:page.xml) sort all creators by these keys (#671).
+  @@index([createdAt(sort: Desc), id(sort: Desc)])
+  @@index([updatedAt(sort: Desc)])
   // A connected walletAddress is unique across creators (#276). That is a
   // partial unique index ("walletAddress" <> '') created in migration
   // 20261018000000_creator_wallet_unique, which Prisma's schema language
@@ -160,10 +164,12 @@ model Donation {
   createdAt       DateTime                @default(now())
   idempotencyKey  DonationIdempotencyKey?
 
-  // Hot-path indexes (#264). The feed filters by creator and `verified` and
-  // orders by `createdAt`; the leaderboard groups by `currency`; account
-  // export and confirmation emails look donations up by sender.
+  // Hot-path indexes (#264, #671). The per-creator feed filters by creator and
+  // `verified` and orders by `createdAt`; the global feed filters by `verified`
+  // and orders by `createdAt DESC, id DESC`; the leaderboard groups by
+  // `currency`; account export and confirmation emails look donations up by sender.
   @@index([creatorId, verified, createdAt])
+  @@index([verified, createdAt(sort: Desc), id(sort: Desc)])
   @@index([senderAddress])
   @@index([currency, verified])
   @@unique([transactionHash, operationIndex, eventIndex])
@@ -274,6 +280,13 @@ model GoalPeriod {
   @@index([goalId, end])
 }
 
+// Lifecycle status for a goal (#673):
+//   - ACTIVE: collects matching donations; recurring ACTIVE goals reset at `currentPeriodEnd`.
+//   - COMPLETED: set automatically when a non-recurring goal reaches `targetAmount`,
+//     or set manually by the creator via PUT /api/goals/:id.
+//   - EXPIRED: manual closed/archived state set by the creator via PUT /api/goals/:id
+//     (goals have no automatic expiry timestamp). Neither COMPLETED nor EXPIRED
+//     recurring goals are reactivated by the reset scheduler.
 enum GoalStatus {
   ACTIVE
   COMPLETED

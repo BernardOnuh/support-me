@@ -29,8 +29,8 @@ router.get(
   asyncHandler(async (req: AuthRequest, res) => {
     const { page, limit } = req.query as unknown as { page: number; limit: number };
 
-    // Run the independent aggregates concurrently.
-    const [totalSignups, totalCreators, totalByCurrency, perCreatorByCurrency, users, failingSubscriptions] =
+    // Run the independent aggregates and the paginated user list concurrently.
+    const [totalSignups, totalCreators, totalByCurrency, users, failingSubscriptions] =
       await Promise.all([
         prisma.user.count(),
         prisma.creator.count(),
@@ -40,14 +40,7 @@ router.get(
           by: ["currency"],
           _sum: { amount: true },
         }),
-        // Per-creator earnings, grouped by creator + currency. One flat query we
-        // fold into a per-creator map below — avoids an N+1 loop over creators.
-        prisma.donation.groupBy({
-          where: { verified: true },
-          by: ["creatorId", "currency"],
-          _sum: { amount: true },
-        }),
-        // Every user, with their creator profile (if they've made one yet).
+        // Paginated users, with their creator profile (if they've made one yet).
         prisma.user.findMany({
           orderBy: { createdAt: "desc" },
           include: { creator: true },
@@ -62,6 +55,21 @@ router.get(
           take: 50,
         }),
       ]);
+
+    const pageCreatorIds = users
+      .map((u) => u.creator?.id)
+      .filter((id): id is number => id != null);
+
+    // Per-creator earnings, restricted to creators on the current page (#674).
+    // Avoids scanning and loading every creator's aggregate row on every page view.
+    const perCreatorByCurrency =
+      pageCreatorIds.length > 0
+        ? await prisma.donation.groupBy({
+            where: { verified: true, creatorId: { in: pageCreatorIds } },
+            by: ["creatorId", "currency"],
+            _sum: { amount: true },
+          })
+        : [];
 
     const earningsByCurrency: EarningsByCurrency = {};
     for (const row of totalByCurrency) {

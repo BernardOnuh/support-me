@@ -124,8 +124,8 @@ describe('WithdrawPage', () => {
     render(<WithdrawPage />);
 
     await waitFor(() => {
-      expect(screen.getByText('101')).toBeInTheDocument(); // Math.round(100.5)
-      expect(screen.getByText('250')).toBeInTheDocument(); // Math.round(250.0)
+      expect(screen.getByText('100.5')).toBeInTheDocument(); // exact, not rounded to 101
+      expect(screen.getByText('250')).toBeInTheDocument();
     });
   });
 
@@ -290,16 +290,16 @@ describe('WithdrawPage', () => {
     const xlmBtn = screen.getByRole('button', { name: /XLM/i });
     fireEvent.click(xlmBtn);
 
-    // Label updates to XLM and Max button reflects XLM balance (101)
+    // Label updates to XLM and Max button reflects the exact XLM balance (100.5)
     expect(screen.getByLabelText(/Amount \(XLM\)/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Use max \(101 XLM\)/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Use max \(100.5 XLM\)/i })).toBeInTheDocument();
 
     // Clicking Max fills input
-    fireEvent.click(screen.getByRole('button', { name: /Use max \(101 XLM\)/i }));
-    expect(screen.getByLabelText(/Amount \(XLM\)/i)).toHaveValue('101');
+    fireEvent.click(screen.getByRole('button', { name: /Use max \(100.5 XLM\)/i }));
+    expect(screen.getByLabelText(/Amount \(XLM\)/i)).toHaveValue('100.5');
 
-    // Shows estimated Naira based on XLM rate (101 * 0.12 * 1500 = ₦18,180)
-    expect(screen.getByText(/₦18,180/)).toBeInTheDocument();
+    // Shows estimated Naira based on XLM rate (100.5 * 0.12 * 1500 = ₦18,090)
+    expect(screen.getByText(/₦18,090/)).toBeInTheDocument();
 
     // Toggle back to USDC
     const usdcBtn = screen.getByRole('button', { name: /USDC/i });
@@ -373,5 +373,51 @@ describe('WithdrawPage', () => {
         body: expect.stringContaining('"currency":"XLM"'),
       })
     );
+  });
+  describe('fractional balances (#713)', () => {
+    it('shows a balance under one unit instead of rounding it to zero', async () => {
+      mockLoadAccount.mockResolvedValue({ balances: [{ asset_type: 'native', balance: '0.4000000' }] });
+
+      render(<WithdrawPage />);
+
+      await waitFor(() => expect(screen.getAllByText(/0\.4/).length).toBeGreaterThan(0));
+      expect(screen.queryByText('0')).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Use max \(0\.4 XLM\)/i })).toBeInTheDocument();
+    });
+
+    it('Use max fills the exact balance and never rounds up past it', async () => {
+      mockLoadAccount.mockResolvedValue({ balances: [{ asset_type: 'native', balance: '100.6000000' }] });
+
+      render(<WithdrawPage />);
+
+      const max = await screen.findByRole('button', { name: /Use max \(100\.6 XLM\)/i });
+      fireEvent.click(max);
+      expect(screen.getByLabelText(/Amount \(XLM\)/i)).toHaveValue('100.6');
+    });
+
+    it('rejects an amount that is above the real balance by a single stroop', async () => {
+      mockLoadAccount.mockResolvedValue({ balances: [{ asset_type: 'native', balance: '100.6000000' }] });
+
+      render(<WithdrawPage />);
+      await screen.findByRole('button', { name: /Use max/i });
+
+      // Rounding the balance to 101 used to let this through.
+      fireEvent.change(screen.getByLabelText(/Amount \(XLM\)/i), { target: { value: '100.6000001' } });
+      fireEvent.click(screen.getByRole('button', { name: /Simulate withdrawal/i }));
+      expect(await screen.findByText('Amount exceeds your available XLM balance.')).toBeInTheDocument();
+    });
+
+    it('does not report the exact balance as exceeding itself', async () => {
+      mockLoadAccount.mockResolvedValue({ balances: [{ asset_type: 'native', balance: '100.6000000' }] });
+
+      render(<WithdrawPage />);
+      await screen.findByRole('button', { name: /Use max/i });
+
+      fireEvent.change(screen.getByLabelText(/Amount \(XLM\)/i), { target: { value: '100.6' } });
+      fireEvent.click(screen.getByRole('button', { name: /Simulate withdrawal/i }));
+      // Validation moves on to the bank fields instead.
+      expect(await screen.findByText('Enter a valid 10-digit account number.')).toBeInTheDocument();
+      expect(screen.queryByText(/exceeds your available/)).not.toBeInTheDocument();
+    });
   });
 });

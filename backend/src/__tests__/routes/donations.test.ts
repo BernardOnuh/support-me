@@ -378,8 +378,11 @@ describe("POST /api/donations", () => {
     });
   });
 
-  it("does not apply an unverified on-chain report to goals or send notifications (#260)", async () => {
+  it("a client report sends no email and touches no goals (#743)", async () => {
     mockedPrisma.creator.findUnique.mockResolvedValue({ id: 7, username: "bob" });
+    mockedPrisma.goal.findMany.mockResolvedValue([
+      { id: 2, creatorId: 7, currency: "XLM", currentAmount: 95, targetAmount: 100, recurring: false, status: "ACTIVE" },
+    ]);
     // The listener has not yet verified this tx hash, so the row is
     // provisional and must not touch goal progress or trigger any email.
     mockedPrisma.donation.upsert.mockResolvedValue({
@@ -405,8 +408,12 @@ describe("POST /api/donations", () => {
 
     expect(res.status).toBe(201);
     expect(res.body.verified).toBe(false);
+    // Flush any background work the handler might have scheduled, so a
+    // deferred email or goal update cannot slip past these assertions.
+    await new Promise((resolve) => setImmediate(resolve));
     expect(mockedPrisma.goal.findMany).not.toHaveBeenCalled();
     expect(mockedPrisma.goal.update).not.toHaveBeenCalled();
+    expect(mockedPrisma.goal.updateMany).not.toHaveBeenCalled();
     expect(mockedSendEmail).not.toHaveBeenCalled();
   });
 

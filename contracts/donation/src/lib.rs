@@ -191,7 +191,7 @@ pub struct ThresholdChangedEvent {
     pub new_threshold: u32,
 }
 
-/// Emitted when the registry / donation-contract address is repointed.
+/// Emitted when this donation contract's configured creator registry changes.
 #[contractevent(topics = ["registry_chg"])]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RegistryChangedEvent {
@@ -269,6 +269,7 @@ pub enum DonationError {
     InvalidDonationLimits = 32,
     /// `donate` or `subscribe` was called with donor == creator.
     SelfDonation = 33,
+    UnsupportedAction = 34,
 }
 
 #[contractevent(topics = ["sub_failed"])]
@@ -460,8 +461,12 @@ impl DonationContract {
         if !Self::is_admin(env.clone(), admin) {
             soroban_sdk::panic_with_error!(&env, DonationError::Unauthorized);
         }
-        env.storage().instance().set(&PAUSED_KEY, &true);
         extend_instance_ttl(&env);
+        if Self::is_paused(env.clone()) {
+            // Already paused: no-op, and no second event for indexers to churn on.
+            return;
+        }
+        env.storage().instance().set(&PAUSED_KEY, &true);
         PauseChangedEvent { paused: true }.publish(&env);
     }
 
@@ -484,9 +489,17 @@ impl DonationContract {
             .get(&TIMELOCK_DELAY_KEY)
             .unwrap_or(0);
         let now = env.ledger().timestamp();
-        let eta = match now.checked_add(timelock) {
-            Some(t) => t,
-            None => soroban_sdk::panic_with_error!(&env, DonationError::Overflow),
+        // Unpause may execute as soon as the approval threshold is met: one compromised
+        // or mistaken admin can halt the contract instantly via emergency_pause, so the
+        // rest of the admin set must be able to recover without waiting out the full
+        // timelock. The threshold check in execute_admin_action still applies in full.
+        let eta = if matches!(action, AdminAction::Unpause) {
+            now
+        } else {
+            match now.checked_add(timelock) {
+                Some(t) => t,
+                None => soroban_sdk::panic_with_error!(&env, DonationError::Overflow),
+            }
         };
         let expires_at = match now.checked_add(ADMIN_PROPOSAL_TTL_SECONDS) {
             Some(t) => t,
@@ -712,7 +725,7 @@ impl DonationContract {
                 }
                 .publish(&env);
             }
-            AdminAction::SetDonationContract(target) => {
+            AdminAction::SetRegistry(target) | AdminAction::SetDonationContract(target) => {
                 let old: Option<Address> = env.storage().instance().get(&REGISTRY_KEY);
                 env.storage().instance().set(&REGISTRY_KEY, &target);
                 RegistryChangedEvent {
@@ -811,6 +824,9 @@ impl DonationContract {
             AdminAction::SetMaxDonation(max_amount) => {
                 Self::apply_max_donation(&env, max_amount);
             }
+            AdminAction::RevokeUsername(_, _) => {
+                soroban_sdk::panic_with_error!(&env, DonationError::UnsupportedAction);
+            }
         }
 
         let timelock: u64 = env
@@ -832,26 +848,17 @@ impl DonationContract {
         .publish(&env);
     }
 
-    /// Legacy set_executor entry point. Functions directly when threshold is 1; enforces multi-sig proposals otherwise.
+    /// Direct executor updates require threshold 1 and a zero timelock.
     pub fn set_executor(env: Env, executor: Address) {
-        let threshold: u32 = env.storage().instance().get(&THRESHOLD_KEY).unwrap_or(1);
-        if threshold == 1 {
-            let admin: Address = match env.storage().instance().get(&ADMIN_KEY) {
-                Some(a) => a,
-                None => soroban_sdk::panic_with_error!(&env, DonationError::NotInitialized),
-            };
-            admin.require_auth();
-            let old: Option<Address> = env.storage().instance().get(&EXECUTOR_KEY);
-            env.storage().instance().set(&EXECUTOR_KEY, &executor);
-            extend_instance_ttl(&env);
-            ExecutorChangedEvent {
-                old_executor: old,
-                new_executor: executor,
-            }
-            .publish(&env);
-        } else {
-            soroban_sdk::panic_with_error!(&env, DonationError::MultiSigRequired);
+        Self::require_single_admin_mode(&env);
+        let old: Option<Address> = env.storage().instance().get(&EXECUTOR_KEY);
+        env.storage().instance().set(&EXECUTOR_KEY, &executor);
+        extend_instance_ttl(&env);
+        ExecutorChangedEvent {
+            old_executor: old,
+            new_executor: executor,
         }
+        .publish(&env);
     }
 
     /// Cross-contract call: delegates creator registration to the CreatorRegistry contract.
@@ -874,58 +881,43 @@ impl DonationContract {
         env.invoke_contract(&registry, &Symbol::new(&env, "get_creator"), args)
     }
 
-    /// Requires `require_auth` from the single primary admin, and panics if
-    /// this deployment actually runs a multisig (`threshold > 1`). See
-    /// `set_executor` for the pattern this mirrors: on a 1-of-1 deployment
-    /// there is no multisig to bypass, so the legacy single-call setters
-    /// below stay convenient; once `threshold > 1`, every one of them must
-    /// go through `propose_admin_action` / `approve_admin_action` /
-    /// `execute_admin_action` instead, or a single compromised or
-    /// disagreeing key could unilaterally allowlist an arbitrary token or
-    /// choke donations by setting `max_donation` to 1 stroop (#284).
-    fn require_single_admin_mode(env: &Env, caller_panic_message: &str) -> Address {
-        let threshold: u32 = env.storage().instance().get(&THRESHOLD_KEY).unwrap_or(1);
-        assert!(threshold == 1, "{}", caller_panic_message);
-        let admin: Address = env
-            .storage()
-            .instance()
+    /// Authenticates the primary admin for direct configuration changes.
+    /// Other deployments must use the admin proposal flow.
+    fn require_single_admin_mode(env: &Env) {
+        let storage = env.storage().instance();
+        let threshold: u32 = storage.get(&THRESHOLD_KEY).unwrap_or(1);
+        let timelock: u64 = storage.get(&TIMELOCK_DELAY_KEY).unwrap_or(0);
+        if threshold != 1 || timelock != 0 {
+            soroban_sdk::panic_with_error!(env, DonationError::MultiSigRequired);
+        }
+        let admin: Address = storage
             .get(&ADMIN_KEY)
-            .expect("donation contract not initialized");
+            .unwrap_or_else(|| soroban_sdk::panic_with_error!(env, DonationError::NotInitialized));
         admin.require_auth();
-        admin
     }
 
     /// Admin-gated: adds a token address to the allowlist. Direct calls only
-    /// work on a single-admin (threshold == 1) deployment — see
-    /// `require_single_admin_mode`; otherwise propose `AddAllowedToken`.
+    /// work with threshold 1 and a zero timelock. Otherwise propose `AddAllowedToken`.
     pub fn add_allowed_token(env: Env, token: Address) {
-        Self::require_single_admin_mode(
-            &env,
-            "multi-sig required: use propose_admin_action to change the token allowlist",
-        );
+        Self::require_single_admin_mode(&env);
         Self::set_allowed_token(&env, &token, true);
     }
 
     /// Admin-gated: removes a token address from the allowlist. Direct calls
-    /// only work on a single-admin (threshold == 1) deployment — see
-    /// `require_single_admin_mode`; otherwise propose `RemoveAllowedToken`.
+    /// only work with threshold 1 and a zero timelock. Otherwise propose `RemoveAllowedToken`.
     ///
     /// # Effect on existing subscriptions (#465)
     ///
-    /// This is an emergency control, so it takes effect immediately for
-    /// every existing subscription in `token`, not just new `subscribe`
-    /// calls: the next `charge_subscription` for any such subscription fails
-    /// with `ChargeError::TokenNotAllowed` instead of silently going through.
+    /// Once applied, removal blocks new subscriptions and causes the next
+    /// `charge_subscription` for existing subscriptions in `token` to fail
+    /// with `ChargeError::TokenNotAllowed`.
     /// The subscription itself is left `active` (not auto-cancelled) — it
     /// simply cannot be charged again until the token is re-added or the
     /// supporter calls `cancel_subscription`. This mirrors `donate`'s own
     /// enforcement: removal is a hard stop, not a one-time gate checked only
     /// at creation.
     pub fn remove_allowed_token(env: Env, token: Address) {
-        Self::require_single_admin_mode(
-            &env,
-            "multi-sig required: use propose_admin_action to change the token allowlist",
-        );
+        Self::require_single_admin_mode(&env);
         Self::set_allowed_token(&env, &token, false);
     }
 
@@ -955,9 +947,8 @@ impl DonationContract {
     }
 
     /// Admin-gated: sets the minimum donation amount guardrail (0 to
-    /// disable). Direct calls only work on a single-admin (threshold == 1)
-    /// deployment — see `require_single_admin_mode`; otherwise propose
-    /// `SetMinDonation`.
+    /// disable). Direct calls require threshold 1 and a zero timelock.
+    /// Otherwise propose `SetMinDonation`.
     ///
     /// # Effect on existing subscriptions (#465)
     ///
@@ -970,10 +961,7 @@ impl DonationContract {
     /// subscription below the current minimum, so this only matters for
     /// subscriptions created before the bound was raised.
     pub fn set_min_donation(env: Env, min_amount: i128) {
-        Self::require_single_admin_mode(
-            &env,
-            "multi-sig required: use propose_admin_action to change the minimum donation",
-        );
+        Self::require_single_admin_mode(&env);
         Self::apply_min_donation(&env, min_amount);
     }
 
@@ -983,9 +971,8 @@ impl DonationContract {
     }
 
     /// Admin-gated: sets the sanity-check maximum donation amount guardrail
-    /// (0 to disable). Direct calls only work on a single-admin
-    /// (threshold == 1) deployment — see `require_single_admin_mode`;
-    /// otherwise propose `SetMaxDonation`.
+    /// (0 to disable). Direct calls require threshold 1 and a zero timelock.
+    /// Otherwise propose `SetMaxDonation`.
     ///
     /// # Effect on existing subscriptions (#465)
     ///
@@ -994,10 +981,7 @@ impl DonationContract {
     /// `charge_subscription` fail with `ChargeError::AmountOutOfBounds`
     /// rather than auto-cancelling it.
     pub fn set_max_donation(env: Env, max_amount: i128) {
-        Self::require_single_admin_mode(
-            &env,
-            "multi-sig required: use propose_admin_action to change the maximum donation",
-        );
+        Self::require_single_admin_mode(&env);
         Self::apply_max_donation(&env, max_amount);
     }
 
@@ -1061,10 +1045,14 @@ impl DonationContract {
             }
             AdminAction::SetExecutor(_)
             | AdminAction::SetDonationContract(_)
+            | AdminAction::SetRegistry(_)
             | AdminAction::Pause
             | AdminAction::Unpause
             | AdminAction::AddAllowedToken(_)
             | AdminAction::RemoveAllowedToken(_) => {}
+            AdminAction::RevokeUsername(_, _) => {
+                soroban_sdk::panic_with_error!(env, DonationError::UnsupportedAction);
+            }
         }
     }
 
@@ -3124,7 +3112,6 @@ mod tests {
     // =========================================================================
 
     #[test]
-    #[should_panic(expected = "multi-sig required")]
     fn test_add_allowed_token_rejects_direct_call_under_multisig() {
         let env = Env::default();
         env.mock_all_auths_allowing_non_root_auth();
@@ -3139,11 +3126,13 @@ mod tests {
         // 2-of-3 threshold: a single admin must not be able to bypass it.
         let (donation_client, _registry_client) = deploy_pair(&env, admins, 2, 0);
 
-        donation_client.add_allowed_token(&Address::generate(&env));
+        assert_eq!(
+            donation_client.try_add_allowed_token(&Address::generate(&env)),
+            Err(Ok(DonationError::MultiSigRequired.into()))
+        );
     }
 
     #[test]
-    #[should_panic(expected = "multi-sig required")]
     fn test_set_max_donation_rejects_direct_call_under_multisig() {
         let env = Env::default();
         env.mock_all_auths_allowing_non_root_auth();
@@ -3155,7 +3144,56 @@ mod tests {
         admins.push_back(admin2.clone());
         let (donation_client, _registry_client) = deploy_pair(&env, admins, 2, 0);
 
-        donation_client.set_max_donation(&1);
+        assert_eq!(
+            donation_client.try_set_max_donation(&1),
+            Err(Ok(DonationError::MultiSigRequired.into()))
+        );
+    }
+
+    #[test]
+    fn test_direct_configuration_requires_zero_timelock() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let admin = Address::generate(&env);
+        let executor = Address::generate(&env);
+        let token = Address::generate(&env);
+        let (client, _) = deploy_pair(&env, soroban_sdk::vec![&env, admin.clone()], 1, 50);
+
+        let blocked = Err(Ok(DonationError::MultiSigRequired.into()));
+        assert_eq!(client.try_set_executor(&executor), blocked);
+        assert_eq!(client.try_add_allowed_token(&token), blocked);
+        assert_eq!(client.try_remove_allowed_token(&token), blocked);
+        assert_eq!(client.try_set_min_donation(&10), blocked);
+        assert_eq!(client.try_set_max_donation(&100), blocked);
+
+        for action in [
+            AdminAction::SetExecutor(executor.clone()),
+            AdminAction::AddAllowedToken(token.clone()),
+            AdminAction::SetMinDonation(10),
+            AdminAction::SetMaxDonation(100),
+            AdminAction::RemoveAllowedToken(token.clone()),
+        ] {
+            let id = client.propose_admin_action(&admin, &action);
+            assert_eq!(
+                client.try_execute_admin_action(&admin, &id),
+                Err(Ok(DonationError::TimelockNotElapsed.into()))
+            );
+            env.ledger().with_mut(|li| li.timestamp += 50);
+            client.execute_admin_action(&admin, &id);
+            match action {
+                AdminAction::SetExecutor(_) => env.as_contract(&client.address, || {
+                    assert_eq!(
+                        env.storage().instance().get(&EXECUTOR_KEY),
+                        Some(executor.clone())
+                    );
+                }),
+                AdminAction::AddAllowedToken(_) => assert!(client.is_token_allowed(&token)),
+                AdminAction::SetMinDonation(_) => assert_eq!(client.get_min_donation(), 10),
+                AdminAction::SetMaxDonation(_) => assert_eq!(client.get_max_donation(), 100),
+                AdminAction::RemoveAllowedToken(_) => assert!(!client.is_token_allowed(&token)),
+                _ => unreachable!(),
+            }
+        }
     }
 
     #[test]
@@ -3969,6 +4007,55 @@ mod tests {
     }
 
     #[test]
+    fn test_unpause_skips_timelock_but_still_requires_threshold() {
+        let env = Env::default();
+        env.mock_all_auths_allowing_non_root_auth();
+
+        let admin1 = Address::generate(&env);
+        let admin2 = Address::generate(&env);
+        let admins = soroban_sdk::vec![&env, admin1.clone(), admin2.clone()];
+        // 2-of-2 threshold with a multi-day timelock.
+        let (client, _) = deploy_pair(&env, admins, 2, 3 * 24 * 60 * 60);
+
+        client.emergency_pause(&admin1);
+        assert!(client.is_paused());
+
+        let prop_id = client.propose_admin_action(&admin1, &AdminAction::Unpause);
+        let proposal = client.get_proposal(&prop_id).unwrap();
+        // eta == created_at: Unpause does not wait out the timelock.
+        assert_eq!(proposal.eta, proposal.created_at);
+
+        // A single admin cannot unpause alone: threshold (2) is not yet met.
+        assert_eq!(
+            client.try_execute_admin_action(&admin1, &prop_id),
+            Err(Ok(DonationError::Unauthorized.into()))
+        );
+        assert!(client.is_paused());
+
+        // Second approval reaches the threshold; execution succeeds immediately
+        // even though the ledger timestamp has not advanced at all.
+        client.approve_admin_action(&admin2, &prop_id);
+        client.execute_admin_action(&admin1, &prop_id);
+        assert!(!client.is_paused());
+    }
+
+    #[test]
+    fn test_emergency_pause_is_idempotent_no_duplicate_event() {
+        let env = Env::default();
+        env.mock_all_auths_allowing_non_root_auth();
+        let (admin, donation_client, _registry_client) = setup(&env);
+
+        donation_client.emergency_pause(&admin);
+        assert!(donation_client.is_paused());
+        let events_after_first_pause = env.events().all().len();
+
+        // Pausing an already-paused contract is a no-op: no second event.
+        donation_client.emergency_pause(&admin);
+        assert!(donation_client.is_paused());
+        assert_eq!(env.events().all().len(), events_after_first_pause);
+    }
+
+    #[test]
     fn test_already_approved_and_success() {
         let env = Env::default();
         env.mock_all_auths();
@@ -4309,7 +4396,7 @@ mod tests {
     }
 
     #[test]
-    fn test_set_donation_contract_action() {
+    fn test_set_registry_action() {
         let env = Env::default();
         env.mock_all_auths();
         let admin = Address::generate(&env);
@@ -4319,10 +4406,27 @@ mod tests {
         let new_registry = Address::generate(&env);
         let prop_id = client.propose_admin_action(
             &admin,
-            &AdminAction::SetDonationContract(new_registry.clone()),
+            &AdminAction::SetRegistry(new_registry.clone()),
         );
         client.execute_admin_action(&admin, &prop_id);
         assert!(client.get_proposal(&prop_id).unwrap().executed);
+    }
+
+    #[test]
+    fn test_legacy_set_donation_contract_action_remains_executable() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let admin = Address::generate(&env);
+        let admins = soroban_sdk::vec![&env, admin.clone()];
+        let (client, _) = deploy_pair(&env, admins, 1, 0);
+
+        let legacy_registry = Address::generate(&env);
+        let proposal_id = client.propose_admin_action(
+            &admin,
+            &AdminAction::SetDonationContract(legacy_registry),
+        );
+        client.execute_admin_action(&admin, &proposal_id);
+        assert!(client.get_proposal(&proposal_id).unwrap().executed);
     }
 
     #[test]

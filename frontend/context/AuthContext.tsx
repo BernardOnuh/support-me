@@ -1,6 +1,7 @@
 'use client';
 
-import { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import { createContext, useCallback, useContext, useMemo, useState, useEffect, ReactNode } from 'react';
+import { safeStorage } from '@/lib/safeStorage';
 import { connectWallet, disconnectWallet, signMessage } from '@/lib/wallet';
 import { API_URL } from '@/lib/api';
 
@@ -62,8 +63,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const syncSessionFromStorage = () => {
-      const savedToken = localStorage.getItem('authToken');
-      const savedUser = localStorage.getItem('authUser');
+      const savedToken = safeStorage.get('authToken');
+      const savedUser = safeStorage.get('authUser');
 
       // The session token lives in an httpOnly cookie (#366), so it is not
       // (and must not be) persisted in localStorage. The user profile is the
@@ -78,8 +79,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           setToken(savedToken && savedToken.length > 0 ? savedToken : null);
         } catch {
           // Clear invalid stored data
-          localStorage.removeItem('authToken');
-          localStorage.removeItem('authUser');
+          safeStorage.remove('authToken');
+          safeStorage.remove('authUser');
           setToken(null);
           setUser(null);
         }
@@ -88,7 +89,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       // A stray token without a user profile is not a usable session.
       if (savedToken) {
-        localStorage.removeItem('authToken');
+        safeStorage.remove('authToken');
       }
       setToken(null);
       setUser(null);
@@ -120,15 +121,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // the backend returns the same LoginResult shape, so persisting the
   // session is identical regardless of how the user proved their identity.
   // Session tokens are held in httpOnly cookies (#366) and not in localStorage.
-  const persistSession = (data: LoginResult): LoginResult => {
+  const persistSession = useCallback((data: LoginResult): LoginResult => {
     setToken(data.token);
     setUser(data.user);
-    localStorage.removeItem('authToken');
-    localStorage.setItem('authUser', JSON.stringify(data.user));
+    safeStorage.remove('authToken');
+    safeStorage.set('authUser', JSON.stringify(data.user));
     return data;
-  };
+  }, []);
 
-  const loginWithWallet = async (): Promise<LoginResult> => {
+  const loginWithWallet = useCallback(async (): Promise<LoginResult> => {
     const address = await connectWallet();
     if (!address) {
       // connectWallet() resolves null when the user closes the wallet picker
@@ -162,9 +163,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const data: LoginResult = await verifyRes.json();
 
     return persistSession(data);
-  };
+  }, [persistSession]);
 
-  const getTwitterRedirectUrl = async (): Promise<string> => {
+  const getTwitterRedirectUrl = useCallback(async (): Promise<string> => {
     const res = await fetch(`${API_URL}/api/auth/twitter`, {
       credentials: 'include',
     });
@@ -173,9 +174,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     const { redirectUrl } = await res.json();
     return redirectUrl;
-  };
+  }, []);
 
-  const completeTwitterLogin = async (code: string, state: string): Promise<LoginResult> => {
+  const completeTwitterLogin = useCallback(async (code: string, state: string): Promise<LoginResult> => {
     const params = new URLSearchParams({ code, state });
     const res = await fetch(`${API_URL}/api/auth/twitter/callback?${params.toString()}`, {
       credentials: 'include',
@@ -186,9 +187,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const data: LoginResult = await res.json();
 
     return persistSession(data);
-  };
+  }, [persistSession]);
 
-  const requestMagicLink = async (email: string): Promise<void> => {
+  const requestMagicLink = useCallback(async (email: string): Promise<void> => {
     const res = await fetch(`${API_URL}/api/auth/magic-link`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -198,9 +199,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!res.ok) {
       throw new Error(await readError(res, 'Failed to send magic link'));
     }
-  };
+  }, []);
 
-  const verifyMagicLink = async (token: string): Promise<LoginResult> => {
+  const verifyMagicLink = useCallback(async (token: string): Promise<LoginResult> => {
     const res = await fetch(`${API_URL}/api/auth/magic-link/verify`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -213,9 +214,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const data: LoginResult = await res.json();
 
     return persistSession(data);
-  };
+  }, [persistSession]);
 
-  const logout = async () => {
+  const logout = useCallback(async () => {
     const res = await fetch(`${API_URL}/api/auth/logout`, {
       method: 'POST',
       credentials: 'include',
@@ -226,25 +227,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     setUser(null);
     setToken(null);
-    localStorage.removeItem('authToken');
-    localStorage.removeItem('authUser');
+    safeStorage.remove('authToken');
+    safeStorage.remove('authUser');
     void disconnectWallet().catch(() => {});
-  };
+  }, []);
+
+  const value = useMemo(
+    () => ({
+      user,
+      token,
+      loading,
+      loginWithWallet,
+      getTwitterRedirectUrl,
+      completeTwitterLogin,
+      requestMagicLink,
+      verifyMagicLink,
+      logout,
+    }),
+    [user, token, loading, loginWithWallet, getTwitterRedirectUrl, completeTwitterLogin, requestMagicLink, verifyMagicLink, logout],
+  );
 
   return (
-    <AuthContext.Provider
-      value={{
-        user,
-        token,
-        loading,
-        loginWithWallet,
-        getTwitterRedirectUrl,
-        completeTwitterLogin,
-        requestMagicLink,
-        verifyMagicLink,
-        logout,
-      }}
-    >
+    <AuthContext.Provider value={value}>
       {children}
     </AuthContext.Provider>
   );

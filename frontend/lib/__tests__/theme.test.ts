@@ -3,6 +3,7 @@ import {
   DEFAULT_THEME,
   contrastRatio,
   isDefaultTheme,
+  normalizeTheme,
   themeContrastIssues,
   themeStyle,
   type ProfileTheme,
@@ -70,5 +71,46 @@ describe('themeStyle', () => {
     const style = vars(theme({ font: 'serif' }));
     expect(style.fontFamily).toMatch(/serif$/);
     expect(style['--font-display']).toBe(style.fontFamily);
+  });
+});
+
+describe('normalizeTheme (#711)', () => {
+  it('returns null (the default design) for a missing or non-object theme', () => {
+    for (const raw of [undefined, null, 'dark', 42, true, ['serif']]) {
+      expect(normalizeTheme(raw)).toBeNull();
+    }
+  });
+
+  it('passes a valid theme through unchanged', () => {
+    const valid = theme({ backgroundColor: '#101820', accentColor: '#b42318', font: 'serif', layout: 'compact' });
+    expect(normalizeTheme(valid)).toEqual(valid);
+  });
+
+  it('falls back to the default font and layout when they are unknown', () => {
+    expect(normalizeTheme({ ...DEFAULT_THEME, font: 'comic-sans', layout: 'masonry' })).toEqual(DEFAULT_THEME);
+  });
+
+  it('does not treat inherited object keys as a font or layout', () => {
+    const result = normalizeTheme({ ...DEFAULT_THEME, font: 'constructor', layout: 'toString' });
+    expect(result?.font).toBe('default');
+    expect(result?.layout).toBe('default');
+  });
+
+  it('replaces malformed colors, keeping the valid ones', () => {
+    expect(normalizeTheme({ ...DEFAULT_THEME, backgroundColor: 'red', accentColor: '#abc' })).toEqual(DEFAULT_THEME);
+    expect(normalizeTheme({ ...DEFAULT_THEME, backgroundColor: '#101820', accentColor: 42 })).toEqual({
+      ...DEFAULT_THEME,
+      backgroundColor: '#101820',
+    });
+  });
+
+  it('fills missing fields with defaults', () => {
+    expect(normalizeTheme({})).toEqual(DEFAULT_THEME);
+    expect(normalizeTheme({ font: 'mono' })).toEqual({ ...DEFAULT_THEME, font: 'mono' });
+  });
+
+  it('always yields something themeStyle can render', () => {
+    const normalized = normalizeTheme({ font: 'nope', layout: 'nope', backgroundColor: 1, accentColor: null });
+    expect(() => themeStyle(normalized as ProfileTheme)).not.toThrow();
   });
 });

@@ -22,12 +22,15 @@ export function AccountDataSection() {
   const [deleting, setDeleting] = useState(false);
 
   const handleExport = async () => {
-    if (!token) return;
     setExporting(true);
     try {
       const res = await fetchWithRetry(`${API_URL}/api/account/export`, {
-        headers: { Authorization: `Bearer ${token}` },
+        credentials: 'include',
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
       });
+      if (res.status === 401) {
+        throw new Error('Please sign in again');
+      }
       if (!res.ok) {
         const body = (await res.json().catch(() => ({}))) as { error?: string };
         throw new Error(body.error || 'Export failed');
@@ -53,14 +56,21 @@ export function AccountDataSection() {
   };
 
   const handleDelete = async () => {
-    if (!token || confirmText !== 'DELETE') return;
+    if (confirmText !== 'DELETE') return;
     setDeleting(true);
     try {
       const res = await fetchWithRetry(`${API_URL}/api/account/delete`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
         body: JSON.stringify({ confirm: confirmText }),
       });
+      if (res.status === 401) {
+        throw new Error('Please sign in again');
+      }
       if (!res.ok) {
         const body = (await res.json().catch(() => ({}))) as { error?: string };
         throw new Error(body.error || 'Deletion failed');

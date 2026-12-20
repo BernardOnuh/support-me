@@ -14,6 +14,13 @@ To protect user funds and creator registry records against single-key compromise
 5. **Proposal Cancellation**: A proposal's original creator can unilaterally cancel it via `cancel_admin_action`. Other admins can also cancel a proposal once a threshold of non-proposer admins approve cancellation. Cancelled proposals can never be executed.
 6. **Dynamic Approval Recount**: Approvals are recounted against the current admin set at execution time. If an admin who approved a proposal is later removed via `RemoveAdmin`, their approval no longer counts toward the threshold.
 
+The direct setters `set_executor`, `add_allowed_token`, `remove_allowed_token`,
+`set_min_donation`, `set_max_donation`, and the registry's
+`set_donation_contract` require threshold 1 and a zero timelock. Otherwise
+they return `MultiSigRequired` and the equivalent proposal follows the
+configured approvals and delay. The proposal creator supplies the first
+approval, so a threshold-1 proposal needs only execution after its ETA.
+
 ---
 
 ## 2. High-Risk Administrative Actions
@@ -24,7 +31,8 @@ Administrative actions are divided by contract support:
 - `AddAdmin(Address)`: Adds a new trusted address to the contract admin list. JSON: `{"AddAdmin": "<NEW_ADMIN_ADDRESS>"}`
 - `RemoveAdmin(Address)`: Revokes admin privileges from an address. JSON: `{"RemoveAdmin": "<ADMIN_ADDRESS>"}`
 - `SetThreshold(u32)`: Adjusts the signature threshold ($M$). JSON: `{"SetThreshold": 2}`
-- `SetDonationContract(Address)`: On `creator-registry`, updates the bound donation contract address. On `donation`, updates the bound creator registry address. JSON: `{"SetDonationContract": "<CONTRACT_ADDRESS>"}`
+- `SetDonationContract(Address)`: On `creator-registry` only, updates the authorized donation contract address. JSON: `{"SetDonationContract": "<DONATION_CONTRACT_ADDRESS>"}`
+- `SetRegistry(Address)`: On `donation` only, updates the creator-registry address used for donation recording. JSON: `{"SetRegistry": "<REGISTRY_CONTRACT_ADDRESS>"}`. The donation contract also accepts the legacy `SetDonationContract` variant when executing proposals stored before this naming correction.
 
 ### Donation-Contract-Only Actions
 The following actions are supported exclusively by the `donation` contract (and rejected with `UnsupportedAction` by `creator-registry`):
@@ -35,6 +43,19 @@ The following actions are supported exclusively by the `donation` contract (and 
 - `RemoveAllowedToken(Address)`: Removes a token from the allowlist. JSON: `{"RemoveAllowedToken": "<TOKEN_ADDRESS>"}`
 - `SetMinDonation(i128)`: Sets the minimum donation guardrail in stroops (0 disables). JSON: `{"SetMinDonation": 10000000}`
 - `SetMaxDonation(i128)`: Sets the maximum donation guardrail in stroops (0 disables). JSON: `{"SetMaxDonation": 1000000000}`
+
+### Creator Registry Username Revocation
+
+`RevokeUsername(Address, String)` releases the specified creator's current
+username. The proposal must supply the creator address and the exact name
+that should be released. The registry checks both at proposal creation and
+execution. A creator who renames while the proposal waits keeps the new name.
+
+The released name is available for registration. The creator's donation totals,
+registration timestamp, and funding goal stay with the original address. The
+same creator can register an available name again. If an admin releases a name
+for a key rotation, the new wallet must sign its own registration and the open
+name can be claimed by another wallet first.
 
 ---
 
@@ -135,4 +156,6 @@ stellar contract invoke \
 ```
 
 ### Unpausing the Contract
-Resuming operations requires the full multi-sig proposal and execution flow (`propose_admin_action` with `"Unpause"`).
+Resuming operations requires the full multi-sig proposal and execution flow (`propose_admin_action` with `"Unpause"`), but **`Unpause` proposals skip the timelock delay**: their `eta` is set to the proposal's creation time, so execution only waits on reaching the approval `threshold`, not on `timelock_delay`. This is intentional asymmetry: `emergency_pause` lets a single admin halt the contract instantly, so the rest of the admin set must be able to recover just as fast once enough of them agree, rather than being locked out for the full timelock by one compromised or mistaken key. A single admin still cannot unpause alone — the threshold check in `execute_admin_action` applies to `Unpause` exactly as it does to every other action.
+
+Calling `emergency_pause` while the contract is already paused is a no-op: it does not re-set `PAUSED_KEY` and does not publish a second `PauseChangedEvent`, so indexers don't see duplicate pause events for repeated calls.

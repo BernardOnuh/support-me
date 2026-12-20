@@ -35,14 +35,16 @@ export function normalizeRecipient(address: string): string {
  * window. Checked before every send so a caller retrying on a schedule (e.g.
  * the subscription executor's tick) doesn't keep hammering a dead address.
  *
- * The recipient comparison is case-insensitive as well as normalized, so
- * rows written before normalization existed (or by a path that skipped it)
- * still suppress the address regardless of the casing they were stored with.
+ * Uses plain equality on the normalized recipient so Postgres can use the
+ * `(recipient, createdAt)` btree index instead of a sequential scan caused by
+ * `LOWER()`/`ILIKE` (#672). All writers normalize via `normalizeRecipient`,
+ * and pre-normalization rows are backfilled by migration
+ * `20261219000100_normalize_email_event_recipients`.
  */
 async function isSuppressed(to: string): Promise<boolean> {
   const recentBadEvent = await prisma.emailEvent.findFirst({
     where: {
-      recipient: { equals: normalizeRecipient(to), mode: "insensitive" },
+      recipient: normalizeRecipient(to),
       type: { in: ["BOUNCED", "COMPLAINED"] },
       createdAt: { gte: new Date(Date.now() - SUPPRESSION_WINDOW_MS) },
     },
@@ -90,7 +92,19 @@ export async function sendEmail(message: EmailMessage): Promise<void> {
 
   const apiKey = process.env.RESEND_API_KEY;
   if (!apiKey) {
-    log("info", "email not sent: RESEND_API_KEY unset", { to: recipient, subject: message.subject });
+    // Outside production this is the only way to complete a magic-link (or
+    // any emailed-token) flow locally: there's no provider to deliver the
+    // link, so print it. In production, logging a recipient's body/link
+    // would leak PII and sign-in tokens into logs, so we only log metadata.
+    if (process.env.NODE_ENV === "production") {
+      log("info", "email not sent: RESEND_API_KEY unset", { to: recipient, subject: message.subject });
+    } else {
+      log("info", "email not sent: RESEND_API_KEY unset", {
+        to: recipient,
+        subject: message.subject,
+        text: message.text,
+      });
+    }
     return;
   }
 

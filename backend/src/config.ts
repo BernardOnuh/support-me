@@ -173,12 +173,6 @@ export function validateConfig() {
       throw new Error(msg);
     }
   }
-
-  // JWT_SECRET is reported by assertRequiredEnv(), which fails closed in every
-  // non-test environment. It used to only warn here, and the message claimed an
-  // insecure fallback was in use -- that fallback no longer exists (#178), so
-  // the warning was actively misleading an operator into thinking the server
-  // had started on a known key.
 }
 
 /**
@@ -224,7 +218,15 @@ export function getJwtSecret(): string {
  * with a weak or missing secret.
  */
 export function assertRequiredEnv(): void {
-  getJwtSecret();
+  const secret = getJwtSecret();
+  if (isTestEnvironment()) return;
+
+  const placeholder = "your-secret-key-here-change-in-production";
+  if ([...secret].length < 32 || secret.toLowerCase() === placeholder) {
+    const message = "STARTUP CONFIGURATION: JWT_SECRET must be at least 32 characters and must not use the .env.example placeholder.";
+    if (process.env.NODE_ENV === "production") throw new Error(message);
+    log("warn", message);
+  }
 }
 
 /**

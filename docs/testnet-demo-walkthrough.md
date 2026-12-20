@@ -35,8 +35,8 @@ match before you start, since the SDF resets the testnet from time to time.
 
 You need the full stack running locally against the v2 contracts (the live
 demo at `support-mee.vercel.app` still runs on v1, so it will not show the
-recurring-donation flow in steps 6-8 — see the README's "What's New (v5)"
-note). From a fresh checkout:
+recurring-donation flow in steps 6-8 — see the [contract deployment workflow](contract-deploy-workflow.md) and the
+[Subscriptions (recurring donations) section in the README](../README.md#subscriptions-recurring-donations). From a fresh checkout:
 
 ```bash
 # Backend

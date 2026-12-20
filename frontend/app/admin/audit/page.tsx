@@ -42,7 +42,10 @@ function formatValue(value: unknown): string {
   }
 }
 
-const shortWallet = (wallet: string) => `${wallet.slice(0, 6)}…${wallet.slice(-4)}`;
+// adminWalletAddress is stored as "" when the acting admin has no wallet on
+// file (magic-link/OAuth admin) — never null, but falsy the same way.
+const shortWallet = (wallet: string) =>
+  wallet ? `${wallet.slice(0, 6)}…${wallet.slice(-4)}` : 'No wallet';
 
 export default function AdminAuditPage() {
   const { user, token } = useAuth();

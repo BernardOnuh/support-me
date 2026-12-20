@@ -18,7 +18,7 @@ type EarningsByCurrency = Record<string, number>;
 
 interface AdminUser {
   id: number;
-  walletAddress: string;
+  walletAddress: string | null;
   joinedAt: string;
   username: string | null;
   displayName: string | null;
@@ -46,7 +46,8 @@ function EarningsCell({ earnings }: { earnings: EarningsByCurrency }) {
   );
 }
 
-const shortWallet = (w: string) => `${w.slice(0, 6)}…${w.slice(-4)}`;
+const shortWallet = (w: string | null) =>
+  w ? `${w.slice(0, 6)}…${w.slice(-4)}` : 'No wallet';
 
 export default function AdminPage() {
   const { user, token } = useAuth();
@@ -237,7 +238,10 @@ export default function AdminPage() {
                             <span className="text-muted font-medium">No profile</span>
                           )}
                         </td>
-                        <td className="py-2.5 pr-4 font-mono text-muted whitespace-nowrap" title={u.walletAddress}>
+                        <td
+                          className="py-2.5 pr-4 font-mono text-muted whitespace-nowrap"
+                          title={u.walletAddress ?? undefined}
+                        >
                           {shortWallet(u.walletAddress)}
                         </td>
                         <td className="py-2.5 pr-4 text-muted whitespace-nowrap">

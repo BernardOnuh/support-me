@@ -31,8 +31,13 @@ running. This repository cannot inspect or enable a private Railway project.
    restore it to a new database service first. Do not overwrite the original
    database until validation succeeds.
 3. Run the backend against the restored database with a temporary
-   `DATABASE_URL`, then run `npx prisma db push` only if the restored schema is
-   behind the checked-in schema.
+   `DATABASE_URL`, then run `npx prisma migrate status` to check the restored
+   schema against the checked-in migration history. If it's behind, bring it
+   up to date with `npx prisma migrate deploy` — never `npx prisma db push`,
+   which doesn't record or reproduce migration-only changes (for example the
+   partial unique index on `Creator.walletAddress`, see the comment in
+   `backend/prisma/schema.prisma`) and leaves `_prisma_migrations` out of sync
+   with the actual schema.
 4. Verify `GET /health`, authentication, creator lookup, donation listing, and
    a read-only dashboard request against the restored service.
 5. Compare row counts for `User`, `Creator`, `Donation`, `Withdrawal`, and

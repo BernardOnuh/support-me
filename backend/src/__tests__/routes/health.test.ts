@@ -278,6 +278,24 @@ describe("GET /health/executor (#440)", () => {
       "insufficient balance"
     );
     expect(res.body.subscriptionExecutor.balanceXlm).toBeDefined();
+    expect(res.body.subscriptionExecutor.balanceCheckedAt).toBeDefined();
+  });
+
+  it("reports balanceCheckedAt and degraded status when executor balance is low (#670)", async () => {
+    executorHealth.markEnabled(60_000);
+    executorHealth.runFinished(true);
+    executorHealth.setBalance("0.1000000", Date.parse("2026-06-01T00:10:00.000Z"));
+
+    const publicRes = await request(app).get("/health/executor");
+    expect(publicRes.status).toBe(200);
+    expect(publicRes.body).toEqual({ status: "degraded" });
+
+    const res = await executorDetail();
+    expect(res.status).toBe(200);
+    expect(res.body.status).toBe("degraded");
+    expect(res.body.subscriptionExecutor.balanceXlm).toBe("0.1000000");
+    expect(res.body.subscriptionExecutor.balanceCheckedAt).toBe("2026-06-01T00:10:00.000Z");
+    expect(res.body.subscriptionExecutor.lowBalance).toBe(true);
   });
 
   it("does not serve detail with a wrong secret or when none is configured", async () => {

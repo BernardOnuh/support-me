@@ -210,6 +210,11 @@ pub enum AdminAction {
     /// Sets the maximum donation guardrail, in the token's smallest unit
     /// (#284). Zero disables the ceiling.
     SetMaxDonation(i128),
+    /// Repoints the donation contract to a new creator registry.
+    /// Appended to preserve existing AdminAction variant discriminants.
+    SetRegistry(Address),
+    /// Releases the expected username held by a creator in the registry.
+    RevokeUsername(Address, String),
 }
 
 /// Proposal for sensitive multi-signature administrative changes.
