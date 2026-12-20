@@ -41,6 +41,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { checkContractErrorDrift } from './check-contract-error-drift.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -554,6 +555,9 @@ function main() {
   compareCommonToEvents(commonStructs, rustEvents);
   compareListenerToContracts(rustEvents, cases, interfaces);
   compareFrontendToBus(subscriptions, cases, constants, interfaces);
+
+  const errorDrift = checkContractErrorDrift();
+  for (const problem of errorDrift.problems) fail(problem);
 
   if (problems.length > 0) {
     console.error(`Contract type drift detected (${problems.length} problem(s)):\n`);

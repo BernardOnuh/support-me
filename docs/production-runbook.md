@@ -239,7 +239,7 @@ enable them. Builds without all three values skip source-map uploads.
 
 - Set up alerts for subscription charge failures
 - Monitor executor key balance (auto-fund if low)
-- Implement retry logic with exponential backoff (already exists)
+- Per-subscription exponential backoff on charge failures (transient RPC/executor-side failures back off `nextChargeAt` without incrementing `failureCount` or deactivating subscriptions)
 - Consider circuit breaker if RPC is consistently failing
 
 ---
