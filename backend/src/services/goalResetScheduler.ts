@@ -54,9 +54,11 @@ export class GoalResetScheduler {
     if (this.running) return;
     this.running = true;
     try {
-      const resetCount = await resetDueGoals();
-      if (resetCount > 0) {
-        console.log(`GoalResetScheduler: reset ${resetCount} recurring goal(s)`);
+      const { reset, failed } = await resetDueGoals();
+      if (reset > 0 || failed > 0) {
+        console.log(
+          `GoalResetScheduler: reset ${reset} recurring goal(s), ${failed} failed`
+        );
       }
     } catch (error) {
       console.error("GoalResetScheduler: tick failed:", (error as Error).message);

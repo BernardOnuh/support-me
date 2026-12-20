@@ -7,6 +7,12 @@ export interface EmailMessage {
   subject: string;
   html: string;
   text: string;
+  /**
+   * When true (e.g. user-requested magic-link sign-in), bypasses the 7-day
+   * notification suppression window so a prior bounce never locks a user out
+   * of signing in (#777).
+   */
+  bypassSuppression?: boolean;
 }
 
 const RESEND_API_URL = "https://api.resend.com/emails";
@@ -41,16 +47,43 @@ export function normalizeRecipient(address: string): string {
  * and pre-normalization rows are backfilled by migration
  * `20261219000100_normalize_email_event_recipients`.
  */
-async function isSuppressed(to: string): Promise<boolean> {
+/**
+ * Whether `to` had a permanent bounce or complaint recorded within the
+ * suppression window. Transient bounces (mailbox full, temporary DNS,
+ * greylisting) do NOT suppress later sends (#777).
+ *
+ * Uses plain equality on the normalized recipient so Postgres can use the
+ * `(recipient, createdAt)` btree index instead of a sequential scan caused by
+ * `LOWER()`/`ILIKE` (#672).
+ */
+export async function isSuppressed(to: string): Promise<boolean> {
   const recentBadEvent = await prisma.emailEvent.findFirst({
+    where: {
+      recipient: normalizeRecipient(to),
+      createdAt: { gte: new Date(Date.now() - SUPPRESSION_WINDOW_MS) },
+      OR: [
+        { type: "COMPLAINED" },
+        { type: "BOUNCED", NOT: { bounceType: "Transient" } },
+      ],
+    },
+    select: { id: true },
+  });
+  return recentBadEvent !== null;
+}
+
+/**
+ * Clears active bounce/complaint suppression rows for `to` (e.g. after a user
+ * proves deliverability by verifying a magic link, or via admin action) (#777).
+ */
+export async function clearSuppression(to: string): Promise<number> {
+  const result = await prisma.emailEvent.deleteMany({
     where: {
       recipient: normalizeRecipient(to),
       type: { in: ["BOUNCED", "COMPLAINED"] },
       createdAt: { gte: new Date(Date.now() - SUPPRESSION_WINDOW_MS) },
     },
-    select: { id: true },
   });
-  return recentBadEvent !== null;
+  return result.count;
 }
 
 /**
@@ -85,7 +118,14 @@ function isAbortError(err: unknown): boolean {
 export async function sendEmail(message: EmailMessage): Promise<void> {
   const recipient = normalizeRecipient(message.to);
 
-  if (await isSuppressed(recipient)) {
+  if (message.bypassSuppression) {
+    if (await isSuppressed(recipient)) {
+      log("info", "email suppression bypassed for security-critical mail", {
+        to: recipient,
+        subject: message.subject,
+      });
+    }
+  } else if (await isSuppressed(recipient)) {
     log("warn", "email send skipped: recipient suppressed", { to: recipient, subject: message.subject });
     return;
   }
