@@ -3,7 +3,7 @@
 support-me handles wallet connections and recurring payments, so a security
 report deserves a private channel rather than a public issue.
 
-## Scope
+## Scope 
 
 This policy covers:
 
