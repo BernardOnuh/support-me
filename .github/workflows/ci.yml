@@ -266,6 +266,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Check contract event structs match docs/architecture/contract-events.md
         run: node scripts/check-contract-event-drift.js
+      - name: Check contract error enums match frontend/lib/contract.ts
+        run: node scripts/check-contract-error-drift.mjs
 
   test-all:
     name: All tests passed

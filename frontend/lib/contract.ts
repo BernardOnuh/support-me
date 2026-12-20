@@ -28,41 +28,62 @@ const server = new StellarSdk.rpc.Server(SOROBAN_RPC_URL);
 const CONFIRMATION_WINDOW_MS = 30_000;
 const CONFIRMATION_POLL_MS = 1_500;
 
-export const CHARGE_ERRORS = {
+export type ContractErrorDomain = "donation" | "charge" | "registry";
+
+/**
+ * Mirrors `contracts/donation/src/lib.rs`'s `ChargeError` enum.
+ * Kept separate from `CONTRACT_ERRORS` (`DonationError`) because codes 3 and 4
+ * collide across the two enums (`ChargeError::TokenNotAllowed = 3` vs
+ * `DonationError::NotInitialized = 3`).
+ */
+export const CHARGE_ERRORS: Record<number, string> = {
   1: "Insufficient allowance to charge subscription.",
   2: "Supporter has insufficient balance.",
+  3: "This token is no longer in the allowlist.",
+  4: "Subscription amount is outside the current donation limits.",
 };
 
+/**
+ * Mirrors `contracts/donation/src/lib.rs`'s `DonationError` enum.
+ * Code 9 is intentionally unused in the contract enum.
+ */
 export const CONTRACT_ERRORS: Record<number, string> = {
-  1: "Insufficient allowance to charge subscription.",
-  2: "Supporter has insufficient balance.",
   3: "Contract is not initialized.",
   4: "Contract is already initialized.",
   5: "Contract is currently paused.",
   6: "Caller is not authorized.",
   7: "This token is not in the allowlist.",
   8: "Donation memo exceeds maximum length.",
-  9: "Donation amount is below the minimum limit.",
-  10: "Donation amount exceeds the maximum limit.",
-  11: "Subscription is not due for renewal yet.",
-  12: "Subscription is not active.",
-  13: "Subscription not found.",
-  14: "Invalid donation or subscription amount.",
-  15: "Subscription interval must be positive.",
-  16: "Invalid threshold: must be between 1 and the number of admins.",
-  17: "Admin list cannot be empty.",
-  18: "Admin proposal not found.",
-  19: "Admin proposal has already been executed.",
-  20: "Admin has already approved this proposal.",
-  21: "Timelock has not elapsed yet.",
-  22: "Threshold exceeds the number of admins.",
-  23: "Cannot remove all admins.",
-  24: "Multi-sig authorization required for this action.",
-  25: "Contract executor is not configured.",
-  26: "Arithmetic overflow or underflow.",
-  27: "Admin threshold is invalid.",
+  10: "Donation amount is below the minimum limit.",
+  11: "Donation amount exceeds the maximum limit.",
+  12: "Subscription is not due for renewal yet.",
+  13: "Subscription is not active.",
+  14: "Subscription not found.",
+  15: "Invalid donation or subscription amount.",
+  16: "Subscription interval must be positive.",
+  17: "Invalid threshold: must be between 1 and the number of admins.",
+  18: "Admin list cannot be empty.",
+  19: "Admin proposal not found.",
+  20: "Admin proposal has already been executed.",
+  21: "Admin has already approved this proposal.",
+  22: "Timelock has not elapsed yet.",
+  23: "Threshold exceeds the number of admins.",
+  24: "Cannot remove all admins.",
+  25: "Multi-sig authorization required for this action.",
+  26: "Contract executor is not configured.",
+  27: "Arithmetic overflow or underflow.",
+  28: "Admin proposal has been cancelled.",
+  29: "Admin proposal has expired.",
+  30: "Address is already an admin.",
+  31: "Admin not found.",
+  32: "Invalid donation limits: minimum cannot exceed maximum.",
+  33: "You cannot donate or subscribe to yourself.",
+  34: "This admin action is not supported by the donation contract.",
 };
 
+/**
+ * Mirrors `contracts/creator-registry/src/lib.rs`'s `RegistryError` enum.
+ */
 export const REGISTRY_ERRORS: Record<number, string> = {
   1: "Registry is not initialized.",
   2: "Registry is already initialized.",
@@ -81,13 +102,34 @@ export const REGISTRY_ERRORS: Record<number, string> = {
   15: "Caller is not authorized to perform this action.",
   16: "Invalid creator goal amount.",
   17: "Arithmetic overflow or underflow in registry.",
+  18: "Username cannot be empty.",
+  19: "Username exceeds maximum length.",
+  20: "Username contains invalid characters.",
+  21: "Username is already taken.",
+  22: "This admin action is not supported by the registry contract.",
+  23: "Admin proposal has been cancelled.",
+  24: "Admin proposal has expired.",
+  25: "Address is already an admin.",
+  26: "Admin not found.",
+  27: "Creator is not registered.",
+  28: "Username change limit reached.",
+  29: "Username does not match the creator's current username.",
+};
+
+const CONTRACT_ERROR_TABLES: Record<ContractErrorDomain, Record<number, string>> = {
+  donation: CONTRACT_ERRORS,
+  charge: CHARGE_ERRORS,
+  registry: REGISTRY_ERRORS,
 };
 
 /**
  * Parses raw error messages, simulation errors, or transaction errors for Soroban Error(Contract, #N)
  * and returns user-friendly messages for known contract error codes.
  */
-export function parseContractError(err: unknown): string | null {
+export function parseContractError(
+  err: unknown,
+  domain: ContractErrorDomain = "donation",
+): string | null {
   if (!err) return null;
   const error = err as { message?: string };
   const rawMsg =
@@ -97,8 +139,9 @@ export function parseContractError(err: unknown): string | null {
   const match = rawMsg.match(/Error\(Contract,\s*#?([0-9]+)\)/i);
   if (match) {
     const code = parseInt(match[1], 10);
-    if (CONTRACT_ERRORS[code]) {
-      return CONTRACT_ERRORS[code];
+    const table = CONTRACT_ERROR_TABLES[domain];
+    if (table[code]) {
+      return table[code];
     }
   }
 
@@ -253,11 +296,14 @@ async function callContract({
 
   onStatus?.("simulating");
 
+  const errorDomain: ContractErrorDomain =
+    method === "charge_subscription" ? "charge" : "donation";
+
   let prepared: StellarSdk.Transaction;
   try {
     prepared = await server.prepareTransaction(tx);
   } catch (err) {
-    const parsed = parseContractError(err);
+    const parsed = parseContractError(err, errorDomain);
     const message = parsed
       ? parsed
         : /insufficient|underfunded/i.test((err as Error)?.message || "")
@@ -351,7 +397,7 @@ async function callContract({
   }
 
   const parsedMsg =
-    parseContractError(getResponse) || "Transaction failed on the network.";
+    parseContractError(getResponse, errorDomain) || "Transaction failed on the network.";
   throw new DonationError("network", parsedMsg, getResponse);
 }
 

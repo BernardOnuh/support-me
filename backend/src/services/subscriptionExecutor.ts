@@ -15,6 +15,7 @@ import {
   notifySubscriptionRenewed,
 } from "./subscriptionNotifications";
 import { withSorobanRpcServer } from "./sorobanRpc";
+import { isTransientSorobanError } from "./retry";
 import { getAccountBalanceXlm } from "./sorobanContracts";
 import { executorHealth } from "./executorHealth";
 import { applyDonationToGoals } from "./goalService";
@@ -74,23 +75,119 @@ const getClaimTtlMs = (): number => {
  */
 const EXECUTOR_INSTANCE_ID = `${hostname()}:${process.pid}:${randomUUID().slice(0, 8)}`;
 
+const DEFAULT_BACKOFF_BASE_MS = 2 * 60_000;
+const DEFAULT_BACKOFF_MAX_MS = 60 * 60_000;
+const MAX_CONTRACT_FAILURE_ATTEMPTS = 3;
+
+const getBackoffBaseMs = (): number => {
+  const configured = Number(process.env.SUBSCRIPTION_EXECUTOR_BACKOFF_BASE_MS);
+  return Number.isFinite(configured) && configured > 0 ? configured : DEFAULT_BACKOFF_BASE_MS;
+};
+
+const getBackoffMaxMs = (): number => {
+  const configured = Number(process.env.SUBSCRIPTION_EXECUTOR_BACKOFF_MAX_MS);
+  return Number.isFinite(configured) && configured > 0 ? configured : DEFAULT_BACKOFF_MAX_MS;
+};
+
 /**
- * Errors that describe the executor's own account rather than the subscription
- * being charged (#279): an unfunded executor account or a fee it cannot cover.
+ * Computes exponential backoff with light jitter ([0.75, 1.0]) for a failed
+ * subscription charge attempt (#669), capped at `maxDelayMs`.
+ */
+export function computeChargeBackoffMs(
+  attempt: number,
+  options: { baseDelayMs?: number; maxDelayMs?: number; random?: () => number } = {}
+): number {
+  const safeAttempt = Math.max(1, Math.floor(attempt));
+  const base = options.baseDelayMs ?? getBackoffBaseMs();
+  const max = Math.max(base, options.maxDelayMs ?? getBackoffMaxMs());
+  const random = options.random ?? Math.random;
+  const ceiling = Math.min(max, base * 2 ** (safeAttempt - 1));
+  return Math.round(ceiling * (0.75 + random() * 0.25));
+}
+
+/**
+ * Identifies genuine contract-level rejections (simulation reverts or failed
+ * on-chain transactions). Only these failures should count toward
+ * subscription deactivation (#669).
+ */
+const CONTRACT_REJECTION_PATTERNS = [
+  /Error\(Contract,\s*#?\d+\)/i,
+  /failed on-chain/i,
+  /\brevert(?:ed)?\b/i,
+  /\bHostError\b/i,
+];
+
+function unwrapErrorCause(error: unknown): unknown {
+  return (error as { cause?: unknown } | null)?.cause;
+}
+
+export function isContractChargeRejection(errorOrMessage: unknown): boolean {
+  const message = errorMessage(errorOrMessage);
+  const cause = unwrapErrorCause(errorOrMessage);
+  const causeMsg = cause !== undefined ? errorMessage(cause) : "";
+
+  if (
+    decodeChargeErrorReason(message) !== undefined ||
+    (causeMsg && decodeChargeErrorReason(causeMsg) !== undefined)
+  ) {
+    return true;
+  }
+
+  return CONTRACT_REJECTION_PATTERNS.some(
+    (pattern) => pattern.test(message) || (causeMsg ? pattern.test(causeMsg) : false)
+  );
+}
+
+/**
+ * Errors that describe the executor's own account or Soroban RPC / transport
+ * infrastructure rather than the subscription being charged (#279, #669):
+ * an unfunded executor account, an insufficient fee, RPC outages across
+ * configured endpoints, network/transport errors, or confirmation timeouts.
  * Counting these against the subscriber would deactivate subscriptions and
- * email supporters over a backend funding problem, so they are reported
- * (Sentry, health, lastError) without incrementing failureCount or sending a
- * failure notice. A real on-chain revert is left alone and still counts.
+ * email supporters over a backend or infrastructure outage, so they are
+ * reported (Sentry, health, lastError) and backed off without incrementing
+ * failureCount, deactivating, or sending a failure notice. A real on-chain
+ * contract rejection is left alone and still counts.
  */
 const EXECUTOR_SIDE_ERROR_PATTERNS = [
   /account not found/i,
   /insufficient fee/i,
   /fee is not sufficient/i,
   /txInsufficientFee/i,
+  /did not confirm/i,
+  /failed on all configured endpoints/i,
+  /exceeded its total timeout/i,
+  /json-rpc response did not include a result/i,
+  /donation contract is not configured/i,
 ];
 
-export function isExecutorSideChargeError(message: string): boolean {
-  return EXECUTOR_SIDE_ERROR_PATTERNS.some((pattern) => pattern.test(message));
+export function isExecutorSideChargeError(errorOrMessage: unknown): boolean {
+  // Never misclassify a contract revert (even when wrapped inside a
+  // "failed on all configured endpoints" aggregate error) as executor-side.
+  if (isContractChargeRejection(errorOrMessage)) {
+    return false;
+  }
+
+  const message = errorMessage(errorOrMessage);
+  const cause = unwrapErrorCause(errorOrMessage);
+  const causeMsg = cause !== undefined ? errorMessage(cause) : "";
+
+  if (
+    EXECUTOR_SIDE_ERROR_PATTERNS.some(
+      (pattern) => pattern.test(message) || (causeMsg ? pattern.test(causeMsg) : false)
+    )
+  ) {
+    return true;
+  }
+
+  if (isTransientSorobanError(errorOrMessage)) {
+    return true;
+  }
+  if (cause !== undefined && isTransientSorobanError(cause)) {
+    return true;
+  }
+
+  return false;
 }
 
 /**
@@ -232,6 +329,7 @@ export class SubscriptionExecutor {
   private timer: ReturnType<typeof setInterval> | null = null;
   private balanceTimer: ReturnType<typeof setInterval> | null = null;
   private wasLowBalance = false;
+  private transientFailureStreaks = new Map<number, number>();
   public running = false;
 
   start(): void {
@@ -415,6 +513,7 @@ export class SubscriptionExecutor {
       this.balanceTimer = null;
     }
     this.wasLowBalance = false;
+    this.transientFailureStreaks.clear();
   }
 
   /**
@@ -565,15 +664,16 @@ export class SubscriptionExecutor {
     try {
       hash = await this.submitCharge(subscription);
     } catch (error) {
-      // #279: distinguish "the executor's account can't pay" from "this
-      // subscription's charge was rejected on-chain". Only the latter should
-      // count against the subscriber.
+      // #279, #669: distinguish executor-side / transient RPC infrastructure
+      // failures from genuine contract-level rejections. Only contract-level
+      // rejections should increment failureCount, notify the supporter, or
+      // deactivate the subscription.
+      const message = errorMessage(error);
       const cause = errorCauseMessage(error);
-      if (isExecutorSideChargeError(cause)) {
+      if (!isContractChargeRejection(error) || isExecutorSideChargeError(error)) {
         await this.recordExecutorSideFailure(subscription, cause);
         return;
       }
-      const message = errorMessage(error);
       // #283: distinguish InsufficientAllowance ("re-approve") from
       // InsufficientBalance ("top up") instead of collapsing both into the
       // same generic "failed on-chain" string, decoded from whichever of
@@ -584,6 +684,8 @@ export class SubscriptionExecutor {
       await this.recordFailure(subscription, message, reason);
       return;
     }
+
+    this.transientFailureStreaks.delete(subscription.id);
 
     const nextChargeAt = new Date(Date.now() + subscription.intervalSecs * 1000);
     const onChainEventId = `${hash}:0:0`;
@@ -651,15 +753,21 @@ export class SubscriptionExecutor {
   }
 
   /**
-   * Records an executor-side failure (unfunded account, insufficient fee)
-   * without penalizing the subscriber (#279). The subscription keeps its
-   * failureCount and stays active, so it charges normally once the executor is
-   * funded again; lastError and health still expose the problem.
+   * Records an executor-side or transient RPC/infrastructure failure (unfunded
+   * account, insufficient fee, RPC outage, timeout) without penalizing the
+   * subscriber (#279, #669). The subscription keeps its failureCount and stays
+   * active, while `nextChargeAt` is pushed forward with exponential backoff so
+   * an outage doesn't hammer the RPC on every tick.
    */
   private async recordExecutorSideFailure(
     subscription: Subscription,
     message: string
   ): Promise<void> {
+    const streak = (this.transientFailureStreaks.get(subscription.id) ?? 0) + 1;
+    this.transientFailureStreaks.set(subscription.id, streak);
+    const backoffMs = computeChargeBackoffMs(streak);
+    const nextChargeAt = new Date(Date.now() + backoffMs);
+
     log("error", "SubscriptionExecutor charge skipped: executor-side error", {
       subscriptionId: subscription.id,
       creatorId: subscription.creatorId,
@@ -667,6 +775,9 @@ export class SubscriptionExecutor {
       amount: subscription.amount,
       token: subscription.token,
       error: message,
+      transientStreak: streak,
+      backoffMs,
+      nextChargeAt: nextChargeAt.toISOString(),
     });
 
     Sentry.captureException(new Error(`Executor-side charge error: ${message}`), {
@@ -679,10 +790,13 @@ export class SubscriptionExecutor {
     executorHealth.recordCharge(subscription.id, "failure", message);
 
     // Deliberately no failureCount increment, no deactivation, no supporter
-    // email: the failure is the backend's, not the subscriber's.
+    // email: the failure is the backend's or RPC's, not the subscriber's.
     await prisma.subscription.update({
       where: { id: subscription.id },
-      data: { lastError: message },
+      data: {
+        lastError: message,
+        nextChargeAt,
+      },
     });
   }
 
@@ -691,10 +805,12 @@ export class SubscriptionExecutor {
     message: string,
     reason?: SubscriptionChargeErrorReason
   ): Promise<void> {
-    const isPermanent = message.includes("failed on-chain") || message.includes("reverted");
+    this.transientFailureStreaks.delete(subscription.id);
     const failureCount = (subscription.failureCount ?? 0) + 1;
-    const maxAttempts = isPermanent ? 3 : 24; // bounded attempts
+    const maxAttempts = MAX_CONTRACT_FAILURE_ATTEMPTS;
     const shouldDeactivate = failureCount >= maxAttempts;
+    const backoffMs = shouldDeactivate ? 0 : computeChargeBackoffMs(failureCount);
+    const nextChargeAt = shouldDeactivate ? undefined : new Date(Date.now() + backoffMs);
     // Stored as "<Reason>: <message>" when decoded, so `lastError` stays a
     // single human-readable string (shown as-is in notifications/UI) while
     // still letting callers that need the typed reason extract it with
@@ -709,9 +825,9 @@ export class SubscriptionExecutor {
       token: subscription.token,
       error: message,
       reason,
-      isPermanent,
       failureCount,
       shouldDeactivate,
+      ...(backoffMs > 0 ? { backoffMs, nextChargeAt: nextChargeAt?.toISOString() } : {}),
     });
 
     // Report to Sentry with full context for debugging
@@ -731,8 +847,8 @@ export class SubscriptionExecutor {
 
     executorHealth.recordCharge(subscription.id, "failure", message);
 
-    // Email once per failure streak: the executor retries every tick, and a
-    // supporter shouldn't get a new email each minute for the same problem.
+    // Email once per failure streak: a supporter shouldn't get a new email on
+    // every retry for the same problem.
     let notified = false;
     if (!subscription.failureNotifiedAt) {
       try {
@@ -745,15 +861,16 @@ export class SubscriptionExecutor {
       }
     }
 
-    // Record the failure and increment failureCount. If the streak exceeds
-    // maxAttempts, mark active = false so we stop retrying forever.
+    // Record the contract-level failure and increment failureCount. If the
+    // streak reaches maxAttempts, mark active = false; otherwise back off
+    // nextChargeAt instead of retrying on the very next tick.
     await prisma.subscription.update({
       where: { id: subscription.id },
       data: {
         lastError: storedError,
         failureCount,
-        ...(shouldDeactivate ? { active: false } : {}),
-        ...(notified ? { failureNotifiedAt: new Date() } : {}) 
+        ...(shouldDeactivate ? { active: false } : { nextChargeAt }),
+        ...(notified ? { failureNotifiedAt: new Date() } : {}),
       },
     });
   }
