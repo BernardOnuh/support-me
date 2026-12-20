@@ -345,8 +345,8 @@ export async function runTestnetIntegration(): Promise<void> {
       ledger: rawEvt.ledger,
       id: rawEvt.id,
       txHash: rawEvt.txHash,
-      topic: rawEvt.topic,
-      value: rawEvt.value,
+      topic: rawEvt.topic.map((t) => t.toXDR("base64")),
+      value: rawEvt.value.toXDR("base64"),
     };
 
     const handled = await sorobanEventListener.processEvent(evtPayload);
