@@ -61,6 +61,7 @@ export const CONTRACT_ERRORS: Record<number, string> = {
   25: "Contract executor is not configured.",
   26: "Arithmetic overflow or underflow.",
   27: "Admin threshold is invalid.",
+  35: "Timelock delay exceeds the proposal lifetime.",
 };
 
 export const REGISTRY_ERRORS: Record<number, string> = {
@@ -81,6 +82,7 @@ export const REGISTRY_ERRORS: Record<number, string> = {
   15: "Caller is not authorized to perform this action.",
   16: "Invalid creator goal amount.",
   17: "Arithmetic overflow or underflow in registry.",
+  30: "Timelock delay exceeds the proposal lifetime.",
 };
 
 /**
