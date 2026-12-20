@@ -2534,6 +2534,41 @@ mod tests {
     }
 
     #[test]
+    fn test_charge_subscription_rejects_when_executor_is_not_set() {
+        let env = Env::default();
+        env.mock_all_auths_allowing_non_root_auth();
+        let (admin, donation_client, _) = setup(&env);
+        let supporter = Address::generate(&env);
+        let creator = Address::generate(&env);
+        let executor = Address::generate(&env);
+        let token_address = create_token_contract(&env, &admin);
+        donation_client.add_allowed_token(&token_address);
+        StellarAssetClient::new(&env, &token_address).mint(&supporter, &500);
+        let id = donation_client.subscribe(&supporter, &creator, &token_address, &500, &1_000);
+        token::Client::new(&env, &token_address).approve(
+            &supporter,
+            &donation_client.address,
+            &500,
+            &1_000,
+        );
+        env.ledger().with_mut(|li| li.timestamp = 1_000);
+
+        // The client decodes ChargeError, so DonationError arrives as an invocation error.
+        assert_eq!(
+            donation_client.try_charge_subscription(&executor, &id),
+            Err(Err(soroban_sdk::InvokeError::Contract(
+                DonationError::ExecutorNotSet as u32,
+            )))
+        );
+
+        donation_client.set_executor(&executor);
+        assert_eq!(
+            donation_client.charge_subscription(&executor, &id).amount,
+            500
+        );
+    }
+
+    #[test]
     fn test_charge_subscription_succeeds_exactly_at_due_time() {
         let env = Env::default();
         env.mock_all_auths_allowing_non_root_auth();
@@ -3008,6 +3043,101 @@ mod tests {
     }
 
     #[test]
+    fn test_committed_amount_tracks_active_subscriptions() {
+        let env = Env::default();
+        env.mock_all_auths_allowing_non_root_auth();
+        let (_, donation_client, supporter, _, _, token_address, id_a) =
+            subscription_fixture(&env, 10_000, 800);
+
+        assert_eq!(
+            donation_client.get_committed_amount(&supporter, &token_address),
+            500
+        );
+        let creator_b = Address::generate(&env);
+        let id_b = donation_client.subscribe(&supporter, &creator_b, &token_address, &300, &1_000);
+        assert_eq!(
+            donation_client.get_committed_amount(&supporter, &token_address),
+            800
+        );
+
+        donation_client.cancel_subscription(&supporter, &id_a);
+        assert!(!donation_client.get_subscription(&id_a).unwrap().active);
+        assert!(donation_client.get_subscription(&id_b).unwrap().active);
+        assert_eq!(
+            donation_client.get_committed_amount(&supporter, &token_address),
+            300
+        );
+
+        donation_client.cancel_subscription(&supporter, &id_b);
+        assert!(!donation_client.get_subscription(&id_b).unwrap().active);
+        assert_eq!(
+            donation_client.get_committed_amount(&supporter, &token_address),
+            0
+        );
+    }
+
+    #[test]
+    fn test_cancel_subscription_clamps_missing_committed_amount_to_zero() {
+        let env = Env::default();
+        env.mock_all_auths_allowing_non_root_auth();
+        let (_, donation_client, supporter, _, _, token_address, id) =
+            subscription_fixture(&env, 10_000, 500);
+
+        // Simulate an active subscription whose separate committed-amount entry is missing.
+        env.as_contract(&donation_client.address, || {
+            env.storage().persistent().remove(&(
+                COMMITTED_KEY,
+                supporter.clone(),
+                token_address.clone(),
+            ));
+        });
+        assert_eq!(
+            donation_client.get_committed_amount(&supporter, &token_address),
+            0
+        );
+
+        donation_client.cancel_subscription(&supporter, &id);
+
+        assert!(!donation_client.get_subscription(&id).unwrap().active);
+        assert_eq!(
+            donation_client.get_committed_amount(&supporter, &token_address),
+            0
+        );
+    }
+
+    #[test]
+    fn test_cancel_subscription_rejects_unknown_id() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let (_, donation_client, _) = setup(&env);
+        let supporter = Address::generate(&env);
+
+        assert_eq!(
+            donation_client.try_cancel_subscription(&supporter, &0),
+            Err(Ok(DonationError::SubscriptionNotFound.into()))
+        );
+    }
+
+    #[test]
+    fn test_cancel_subscription_rejects_non_owner() {
+        let env = Env::default();
+        env.mock_all_auths_allowing_non_root_auth();
+        let (_, donation_client, supporter, _, _, token_address, id) =
+            subscription_fixture(&env, 10_000, 500);
+        let non_owner = Address::generate(&env);
+
+        assert_eq!(
+            donation_client.try_cancel_subscription(&non_owner, &id),
+            Err(Ok(DonationError::Unauthorized.into()))
+        );
+        assert!(donation_client.get_subscription(&id).unwrap().active);
+        assert_eq!(
+            donation_client.get_committed_amount(&supporter, &token_address),
+            500
+        );
+    }
+
+    #[test]
     #[should_panic]
     fn test_cancel_subscription_rejects_double_cancel() {
         let env = Env::default();
@@ -3191,6 +3321,21 @@ mod tests {
     }
 
     #[test]
+    fn test_set_executor_rejects_direct_call_under_multisig() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let admin1 = Address::generate(&env);
+        let admin2 = Address::generate(&env);
+        let (donation_client, _) = deploy_pair(&env, Vec::from_array(&env, [admin1, admin2]), 2, 0);
+        let executor = Address::generate(&env);
+
+        assert_eq!(
+            donation_client.try_set_executor(&executor),
+            Err(Ok(DonationError::MultiSigRequired.into()))
+        );
+    }
+
+    #[test]
     fn test_direct_configuration_requires_zero_timelock() {
         let env = Env::default();
         env.mock_all_auths();
@@ -3257,6 +3402,45 @@ mod tests {
         donation_client.execute_admin_action(&admin1, &prop_id);
 
         assert!(donation_client.is_token_allowed(&token));
+    }
+
+    #[test]
+    fn test_remove_allowed_token_via_multisig_proposal_succeeds() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let admin1 = Address::generate(&env);
+        let admin2 = Address::generate(&env);
+        let admins = Vec::from_array(&env, [admin1.clone(), admin2.clone()]);
+        let (donation_client, _) = deploy_pair(&env, admins, 2, 0);
+        let token = create_token_contract(&env, &admin1);
+
+        let add_id = donation_client
+            .propose_admin_action(&admin1, &AdminAction::AddAllowedToken(token.clone()));
+        donation_client.approve_admin_action(&admin2, &add_id);
+        donation_client.execute_admin_action(&admin1, &add_id);
+        assert!(donation_client.is_token_allowed(&token));
+
+        let remove_id = donation_client
+            .propose_admin_action(&admin1, &AdminAction::RemoveAllowedToken(token.clone()));
+        assert_eq!(
+            donation_client.try_execute_admin_action(&admin1, &remove_id),
+            Err(Ok(DonationError::Unauthorized.into()))
+        );
+        assert!(donation_client.is_token_allowed(&token));
+
+        donation_client.approve_admin_action(&admin2, &remove_id);
+        donation_client.execute_admin_action(&admin1, &remove_id);
+        assert!(!donation_client.is_token_allowed(&token));
+        assert_eq!(
+            donation_client.try_subscribe(
+                &Address::generate(&env),
+                &Address::generate(&env),
+                &token,
+                &500,
+                &1_000,
+            ),
+            Err(Ok(DonationError::TokenNotAllowed.into()))
+        );
     }
 
     #[test]
