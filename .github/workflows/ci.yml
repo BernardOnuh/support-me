@@ -43,6 +43,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # dtolnay/rust-toolchain does not read rust-toolchain.toml and
+      # Dependabot cannot see the stellar-cli version: input, so fail
+      # here if either workflow copy drifts from its pinned source (#802).
+      - name: Check toolchain versions match their pins
+        run: node scripts/check-ci-toolchain-versions.js
+
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@master
         with:

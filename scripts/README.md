@@ -8,9 +8,10 @@ If you add a script here, add a row to this table in the same change.
 | Script | What it checks | Run locally |
 | --- | --- | --- |
 | `check-env-example-drift.js` | `frontend/.env.example` and `backend/.env.example` agree on the Soroban contract IDs they share, despite using differently-named variables. | `node scripts/check-env-example-drift.js` |
+| `check-ci-toolchain-versions.js` | Every workflow `toolchain:` input matches the `channel` in `rust-toolchain.toml`, and every stellar-cli `version:` input matches the tag in its pinned action comment. | `node scripts/check-ci-toolchain-versions.js` |
 | `check-contract-event-drift.js` | Every Soroban `#[contractevent]` struct's field names match `docs/architecture/contract-events.md`. | `node scripts/check-contract-event-drift.js` |
 
-Both exit non-zero and print a diagnostic on drift.
+All three exit non-zero and print a diagnostic on drift.
 
 ## Manual checks (not run by CI)
 
