@@ -13,6 +13,7 @@ import prisma from "../../prisma";
 import { eventBus, DONATION_EVENT, DonationEvent } from "../../services/eventBus";
 import {
   endActiveEventsStreams,
+  getActiveEventsConnectionCounts,
   resetEventsConnections,
   setEventsConnectionLimits,
 } from "../../routes/events";
@@ -100,6 +101,25 @@ function openStream(pathOrQuery = "/api/events", headersMap: Record<string, stri
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+async function waitFor(check: () => boolean) {
+  for (let i = 0; i < 100; i++) {
+    if (check()) return;
+    await delay(10);
+  }
+  throw new Error("Timed out waiting for stream lifecycle");
+}
+
+function deferredLookup() {
+  let resolve!: (value: { deletedAt: null }) => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<{ deletedAt: null }>((ok, fail) => {
+    resolve = ok;
+    reject = fail;
+  });
+  mockedPrisma.user.findUnique.mockReturnValueOnce(promise);
+  return { resolve: () => resolve({ deletedAt: null }), reject: () => reject(new Error("Database unavailable")) };
+}
+
 describe("GET /api/events", () => {
   const open: { close: () => void }[] = [];
 
@@ -120,6 +140,7 @@ describe("GET /api/events", () => {
     // Abort any stream a failing test left open, so its 30s heartbeat
     // interval can't keep the process alive.
     for (const stream of open.splice(0)) stream.close();
+    endActiveEventsStreams();
     eventBus.removeAllListeners();
     resetEventsConnections();
     clearDeletedAtCache();
@@ -132,6 +153,85 @@ describe("GET /api/events", () => {
     expect(stream.headers["content-type"]).toContain("text/event-stream");
     expect(stream.headers["cache-control"]).toBe("no-cache");
     expect(stream.headers["connection"]).toContain("keep-alive");
+  });
+
+  it.each(["resolve", "reject"] as const)(
+    "does not reserve or leak a slot when an aborted auth lookup later %ss",
+    async (settle) => {
+      const live = await connect();
+      const lookup = deferredLookup();
+      const pending = openStream("/api/events", {
+        authorization: `Bearer ${generateToken(665, "GCREATOR")}`,
+      });
+      open.push(pending);
+      await waitFor(() => mockedPrisma.user.findUnique.mock.calls.length === 1);
+      expect(getActiveEventsConnectionCounts().global).toBe(1);
+      expect([...getActiveEventsConnectionCounts().ips.values()]).toEqual([1]);
+
+      pending.close();
+      await delay(30);
+      lookup[settle]();
+      await delay(30);
+      expect(pending.status).toBe(0);
+      expect(getActiveEventsConnectionCounts().global).toBe(1);
+      expect([...getActiveEventsConnectionCounts().ips.values()]).toEqual([1]);
+      expect(eventBus.listenerCount(DONATION_EVENT)).toBe(1);
+
+      live.close();
+      await waitFor(() => getActiveEventsConnectionCounts().global === 0);
+      endActiveEventsStreams();
+      expect(getActiveEventsConnectionCounts().ips.size).toBe(0);
+      expect(eventBus.listenerCount(DONATION_EVENT)).toBe(0);
+    },
+  );
+
+  it.each(["authorization", "cookie"])(
+    "keeps a rejected %s account lookup public and releases its eventual stream slot",
+    async (header) => {
+      const lookup = deferredLookup();
+      const token = generateToken(666, "GCREATOR");
+      const stream = openStream("?creator=GCREATOR", {
+        [header]: header === "cookie" ? `token=${token}` : `Bearer ${token}`,
+      });
+      open.push(stream);
+      await waitFor(() => mockedPrisma.user.findUnique.mock.calls.length === 1);
+      expect(getActiveEventsConnectionCounts().global).toBe(0);
+      expect(getActiveEventsConnectionCounts().ips.size).toBe(0);
+      lookup.reject();
+      await stream.ready;
+      expect(stream.status).toBe(200);
+      expect(getActiveEventsConnectionCounts().global).toBe(1);
+
+      eventBus.emit(DONATION_EVENT, { creator: "GCREATOR", memo: "private", txHash: "failed-lookup" });
+      await waitFor(() => stream.chunks.some((chunk) => chunk.includes("failed-lookup")));
+      expect(stream.chunks.join("")).not.toContain("private");
+      stream.close();
+      await waitFor(() => getActiveEventsConnectionCounts().global === 0);
+      expect(getActiveEventsConnectionCounts().ips.size).toBe(0);
+      expect(eventBus.listenerCount(DONATION_EVENT)).toBe(0);
+    },
+  );
+
+  it.each(["global", "ip"] as const)("rechecks the %s cap after pending authentication", async (limit) => {
+    setEventsConnectionLimits({ [limit]: 1 });
+    const lookup = deferredLookup();
+    const pending = openStream("/api/events", {
+      authorization: `Bearer ${generateToken(667, "GCREATOR")}`,
+    });
+    open.push(pending);
+    await waitFor(() => mockedPrisma.user.findUnique.mock.calls.length === 1);
+    expect(getActiveEventsConnectionCounts().global).toBe(0);
+    const live = await connect();
+    lookup.resolve();
+    await pending.ready;
+    expect(pending.status).toBe(429);
+    expect(pending.headers["retry-after"]).toBe("30");
+    expect(getActiveEventsConnectionCounts().global).toBe(1);
+    expect([...getActiveEventsConnectionCounts().ips.values()]).toEqual([1]);
+    expect(eventBus.listenerCount(DONATION_EVENT)).toBe(1);
+    live.close();
+    await waitFor(() => getActiveEventsConnectionCounts().global === 0);
+    expect(getActiveEventsConnectionCounts().ips.size).toBe(0);
   });
 
   it("delivers donation events with private fields stripped on the public stream (#370)", async () => {
