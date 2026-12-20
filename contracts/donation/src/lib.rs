@@ -239,6 +239,9 @@ pub enum ChargeError {
 #[repr(u32)]
 pub enum DonationError {
     NotInitialized = 3,
+    /// Reserved. Setup only happens in `__constructor`, so no entrypoint
+    /// returns this any more; it stays so code 4 is never reused for a
+    /// different error by clients that already map it.
     AlreadyInitialized = 4,
     Paused = 5,
     Unauthorized = 6,
@@ -360,57 +363,6 @@ impl DonationContract {
         validate_admin_set(&admins, threshold);
         if timelock_delay > MAX_TIMELOCK_DELAY_SECONDS {
             soroban_sdk::panic_with_error!(&env, DonationError::InvalidTimelockDelay);
-        }
-
-        let primary_admin = admins.get(0).unwrap();
-        env.storage().instance().set(&ADMIN_KEY, &primary_admin);
-        env.storage().instance().set(&ADMINS_KEY, &admins);
-        env.storage().instance().set(&THRESHOLD_KEY, &threshold);
-        env.storage()
-            .instance()
-            .set(&TIMELOCK_DELAY_KEY, &timelock_delay);
-        env.storage().instance().set(&PAUSED_KEY, &false);
-        env.storage().instance().set(&REGISTRY_KEY, &registry);
-        extend_instance_ttl(&env);
-    }
-
-    /// One-time single-admin setup: backwards compatible wrapper initializing 1-of-1 admin setup.
-    pub fn initialize(env: Env, admin: Address, registry: Address) {
-        admin.require_auth();
-        if env.storage().instance().has(&ADMIN_KEY) || env.storage().instance().has(&ADMINS_KEY) {
-            soroban_sdk::panic_with_error!(&env, DonationError::AlreadyInitialized);
-        }
-
-        let mut admins = Vec::new(&env);
-        admins.push_back(admin.clone());
-
-        env.storage().instance().set(&ADMIN_KEY, &admin);
-        env.storage().instance().set(&ADMINS_KEY, &admins);
-        env.storage().instance().set(&THRESHOLD_KEY, &1u32);
-        env.storage().instance().set(&TIMELOCK_DELAY_KEY, &0u64);
-        env.storage().instance().set(&PAUSED_KEY, &false);
-        env.storage().instance().set(&REGISTRY_KEY, &registry);
-        extend_instance_ttl(&env);
-    }
-
-    /// One-time multi-sig setup: configures admin list, threshold, and timelock delay.
-    pub fn initialize_multisig(
-        env: Env,
-        admins: Vec<Address>,
-        threshold: u32,
-        timelock_delay: u64,
-        registry: Address,
-    ) {
-        validate_admin_set(&admins, threshold);
-        if timelock_delay > MAX_TIMELOCK_DELAY_SECONDS {
-            soroban_sdk::panic_with_error!(&env, DonationError::InvalidTimelockDelay);
-        }
-        if env.storage().instance().has(&ADMIN_KEY) || env.storage().instance().has(&ADMINS_KEY) {
-            soroban_sdk::panic_with_error!(&env, DonationError::AlreadyInitialized);
-        }
-
-        for i in 0..admins.len() {
-            admins.get(i).unwrap().require_auth();
         }
 
         let primary_admin = admins.get(0).unwrap();
@@ -1717,6 +1669,7 @@ mod tests {
         Address as _, Events as _, Ledger,
     };
     use soroban_sdk::token::StellarAssetClient;
+    use soroban_sdk::xdr::{ScErrorCode, ScErrorType};
 
     fn instance_ttl(env: &Env, contract: &Address) -> u32 {
         env.as_contract(contract, || env.storage().instance().get_ttl())
@@ -4510,32 +4463,57 @@ mod tests {
         );
     }
 
+    /// Setup is constructor-only (#648): the donation contract exports no
+    /// `initialize` or `initialize_multisig`, and the host refuses a second
+    /// `__constructor` call, so nobody can re-run setup on a live contract.
     #[test]
-    fn test_initializers_panic_after_construction() {
+    fn test_setup_is_constructor_only() {
         let env = Env::default();
         env.mock_all_auths_allowing_non_root_auth();
         let (admin, donation_client, registry_client) = setup(&env);
 
-        let other_admin = Address::generate(&env);
-        let res_init = donation_client.try_initialize(&other_admin, &registry_client.address);
-        assert_eq!(
-            res_init.unwrap_err().unwrap(),
-            DonationError::AlreadyInitialized.into()
+        let intruder = Address::generate(&env);
+        let single_admin_args: Vec<Val> = Vec::from_array(
+            &env,
+            [
+                intruder.clone().into_val(&env),
+                registry_client.address.clone().into_val(&env),
+            ],
+        );
+        let admin_set_args: Vec<Val> = Vec::from_array(
+            &env,
+            [
+                Vec::from_array(&env, [intruder.clone()]).into_val(&env),
+                1u32.into_val(&env),
+                0u64.into_val(&env),
+                registry_client.address.clone().into_val(&env),
+            ],
+        );
+        let not_callable = soroban_sdk::Error::from_type_and_code(
+            ScErrorType::Context,
+            ScErrorCode::InvalidAction,
         );
 
-        let admins = Vec::from_array(&env, [other_admin]);
-        let res_multisig = donation_client.try_initialize_multisig(
-            &admins,
-            &1u32,
-            &0u64,
-            &registry_client.address,
-        );
-        assert_eq!(
-            res_multisig.unwrap_err().unwrap(),
-            DonationError::AlreadyInitialized.into()
-        );
+        for (name, args) in [
+            ("initialize", single_admin_args),
+            ("initialize_multisig", admin_set_args.clone()),
+            ("__constructor", admin_set_args),
+        ] {
+            let res = env.try_invoke_contract::<Val, soroban_sdk::Error>(
+                &donation_client.address,
+                &Symbol::new(&env, name),
+                args,
+            );
+            assert_eq!(
+                res.err(),
+                Some(Ok(not_callable)),
+                "{name} must not be callable"
+            );
+        }
 
+        // The constructor's configuration is untouched.
         assert!(donation_client.is_admin(&admin));
+        assert!(!donation_client.is_admin(&intruder));
     }
 
     #[test]
