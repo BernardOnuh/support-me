@@ -11,8 +11,9 @@
 //! High-risk administrative actions (repointing the donation contract,
 //! rotating admins, modifying threshold) require multi-signature approval and
 //! timelock delay before execution. Only `SetDonationContract`, `AddAdmin`,
-//! `RemoveAdmin`, `SetThreshold` and `RevokeUsername` apply to the registry.
-//! Other actions are rejected with [`RegistryError::UnsupportedAction`].
+//! `RemoveAdmin`, `SetThreshold`, `RevokeUsername` and `SetTimelockDelay`
+//! apply to the registry. Other actions are rejected with
+//! [`RegistryError::UnsupportedAction`].
 //!
 //! Initialization happens atomically at deploy time through `__constructor`;
 //! there is no separate public initializer that could be front-run.
@@ -27,6 +28,7 @@
 use common::{
     extend_instance_ttl, extend_persistent_ttl, extend_proposal_ttl, validate_admin_set,
     AdminAction, AdminProposal, CreatorProfile, ADMIN_PROPOSAL_TTL_SECONDS,
+    MAX_TIMELOCK_DELAY_SECONDS,
 };
 use soroban_sdk::{
     contract, contracterror, contractevent, contractimpl, symbol_short, Address, Env, String,
@@ -152,6 +154,14 @@ pub struct DonationContractChangedEvent {
     pub new_donation_contract: Address,
 }
 
+/// Emitted when the timelock delay applied to future admin proposals changes.
+#[contractevent(topics = ["timelock_chg"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TimelockChangedEvent {
+    pub old_delay: u64,
+    pub new_delay: u64,
+}
+
 #[contractevent(topics = ["goal_upd"])]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GoalUpdatedEvent {
@@ -209,6 +219,9 @@ pub enum RegistryError {
     CreatorNotRegistered = 27,
     UsernameChangeLimit = 28,
     UsernameMismatch = 29,
+    /// `SetTimelockDelay` exceeds the proposal lifetime, which would make
+    /// every proposal expire before its ETA.
+    InvalidTimelockDelay = 30,
 }
 
 #[contract]
@@ -225,6 +238,9 @@ impl CreatorRegistryContract {
         donation_contract: Address,
     ) {
         validate_admin_set(&admins, threshold);
+        if timelock_delay > MAX_TIMELOCK_DELAY_SECONDS {
+            soroban_sdk::panic_with_error!(&env, RegistryError::InvalidTimelockDelay);
+        }
         let primary_admin = admins.get(0).unwrap();
         env.storage().instance().set(&ADMIN_KEY, &primary_admin);
         env.storage().instance().set(&ADMINS_KEY, &admins);
@@ -603,6 +619,24 @@ impl CreatorRegistryContract {
                 }
                 .publish(&env);
             }
+            AdminAction::SetTimelockDelay(new_delay) => {
+                if new_delay > MAX_TIMELOCK_DELAY_SECONDS {
+                    soroban_sdk::panic_with_error!(&env, RegistryError::InvalidTimelockDelay);
+                }
+                let old_delay: u64 = env
+                    .storage()
+                    .instance()
+                    .get(&TIMELOCK_DELAY_KEY)
+                    .unwrap_or(0);
+                env.storage()
+                    .instance()
+                    .set(&TIMELOCK_DELAY_KEY, &new_delay);
+                TimelockChangedEvent {
+                    old_delay,
+                    new_delay,
+                }
+                .publish(&env);
+            }
             // Rejected in `propose_admin_action`; refuse to mark them executed
             // in case one was stored before that check existed. The token
             // allowlist and donation-limit actions (#284) are donation
@@ -938,6 +972,11 @@ impl CreatorRegistryContract {
             AdminAction::RevokeUsername(creator, username) => {
                 Self::profile_for_revocation(env, creator, username);
             }
+            AdminAction::SetTimelockDelay(delay) => {
+                if *delay > MAX_TIMELOCK_DELAY_SECONDS {
+                    soroban_sdk::panic_with_error!(env, RegistryError::InvalidTimelockDelay);
+                }
+            }
             // Nothing in current state makes a new donation contract address
             // invalid; unsupported actions were already rejected.
             AdminAction::SetDonationContract(_)
@@ -960,7 +999,8 @@ impl CreatorRegistryContract {
             | AdminAction::RevokeUsername(_, _)
             | AdminAction::AddAdmin(_)
             | AdminAction::RemoveAdmin(_)
-            | AdminAction::SetThreshold(_) => true,
+            | AdminAction::SetThreshold(_)
+            | AdminAction::SetTimelockDelay(_) => true,
             AdminAction::SetExecutor(_)
             | AdminAction::Pause
             | AdminAction::Unpause

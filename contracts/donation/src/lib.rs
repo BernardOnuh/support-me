@@ -34,7 +34,7 @@
 use common::{
     extend_instance_ttl, extend_persistent_ttl, extend_proposal_ttl, extend_subscription_ttl,
     validate_admin_set, AdminAction, AdminProposal, CreatorProfile, DonationRecord, Subscription,
-    ADMIN_PROPOSAL_TTL_SECONDS,
+    ADMIN_PROPOSAL_TTL_SECONDS, MAX_TIMELOCK_DELAY_SECONDS,
 };
 use soroban_sdk::{
     contract, contracterror, contractevent, contractimpl, symbol_short, token, Address, Env,
@@ -200,6 +200,14 @@ pub struct RegistryChangedEvent {
     pub new_registry: Address,
 }
 
+/// Emitted when the timelock delay applied to future admin proposals changes.
+#[contractevent(topics = ["timelock_chg"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TimelockChangedEvent {
+    pub old_delay: u64,
+    pub new_delay: u64,
+}
+
 #[contractevent(topics = ["goal_upd"])]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GoalUpdatedEvent {
@@ -270,6 +278,9 @@ pub enum DonationError {
     /// `donate` or `subscribe` was called with donor == creator.
     SelfDonation = 33,
     UnsupportedAction = 34,
+    /// `SetTimelockDelay` exceeds the proposal lifetime, which would make
+    /// every proposal expire before its ETA.
+    InvalidTimelockDelay = 35,
 }
 
 #[contractevent(topics = ["sub_failed"])]
@@ -347,6 +358,9 @@ impl DonationContract {
         registry: Address,
     ) {
         validate_admin_set(&admins, threshold);
+        if timelock_delay > MAX_TIMELOCK_DELAY_SECONDS {
+            soroban_sdk::panic_with_error!(&env, DonationError::InvalidTimelockDelay);
+        }
 
         let primary_admin = admins.get(0).unwrap();
         env.storage().instance().set(&ADMIN_KEY, &primary_admin);
@@ -388,6 +402,9 @@ impl DonationContract {
         registry: Address,
     ) {
         validate_admin_set(&admins, threshold);
+        if timelock_delay > MAX_TIMELOCK_DELAY_SECONDS {
+            soroban_sdk::panic_with_error!(&env, DonationError::InvalidTimelockDelay);
+        }
         if env.storage().instance().has(&ADMIN_KEY) || env.storage().instance().has(&ADMINS_KEY) {
             soroban_sdk::panic_with_error!(&env, DonationError::AlreadyInitialized);
         }
@@ -824,6 +841,24 @@ impl DonationContract {
             AdminAction::SetMaxDonation(max_amount) => {
                 Self::apply_max_donation(&env, max_amount);
             }
+            AdminAction::SetTimelockDelay(new_delay) => {
+                if new_delay > MAX_TIMELOCK_DELAY_SECONDS {
+                    soroban_sdk::panic_with_error!(&env, DonationError::InvalidTimelockDelay);
+                }
+                let old_delay: u64 = env
+                    .storage()
+                    .instance()
+                    .get(&TIMELOCK_DELAY_KEY)
+                    .unwrap_or(0);
+                env.storage()
+                    .instance()
+                    .set(&TIMELOCK_DELAY_KEY, &new_delay);
+                TimelockChangedEvent {
+                    old_delay,
+                    new_delay,
+                }
+                .publish(&env);
+            }
             AdminAction::RevokeUsername(_, _) => {
                 soroban_sdk::panic_with_error!(&env, DonationError::UnsupportedAction);
             }
@@ -1041,6 +1076,11 @@ impl DonationContract {
                 let min_amount: i128 = env.storage().instance().get(&MIN_DONATION_KEY).unwrap_or(0);
                 if *max_amount != 0 && min_amount > *max_amount {
                     soroban_sdk::panic_with_error!(env, DonationError::InvalidDonationLimits);
+                }
+            }
+            AdminAction::SetTimelockDelay(delay) => {
+                if *delay > MAX_TIMELOCK_DELAY_SECONDS {
+                    soroban_sdk::panic_with_error!(env, DonationError::InvalidTimelockDelay);
                 }
             }
             AdminAction::SetExecutor(_)
