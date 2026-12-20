@@ -4087,12 +4087,12 @@ mod tests {
 
         donation_client.emergency_pause(&admin);
         assert!(donation_client.is_paused());
-        let events_after_first_pause = env.events().all().len();
+        let events_after_first_pause = env.events().all().events().len();
 
         // Pausing an already-paused contract is a no-op: no second event.
         donation_client.emergency_pause(&admin);
         assert!(donation_client.is_paused());
-        assert_eq!(env.events().all().len(), events_after_first_pause);
+        assert_eq!(env.events().all().events().len(), events_after_first_pause);
     }
 
     #[test]
