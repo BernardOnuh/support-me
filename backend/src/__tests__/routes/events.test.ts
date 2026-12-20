@@ -5,7 +5,7 @@ jest.mock("../../prisma", () => ({
   },
 }));
 
-import { IncomingMessage } from "http";
+import { createServer, IncomingMessage } from "http";
 import { Socket } from "net";
 import request from "supertest";
 import app from "../../app";
@@ -42,7 +42,10 @@ function openStream(pathOrQuery = "/api/events", headersMap: Record<string, stri
 
   // buffer(false) hands back the raw IncomingMessage so the stream can stay
   // open, which is what a real EventSource sees.
-  let pending = request(app)
+  // Own the test listener explicitly: aborting before response headers can
+  // skip Supertest's automatic server close callback.
+  const server = createServer(app);
+  let pending = request(server)
     .get(url)
     .set("Accept", "text/event-stream")
     .buffer(false);
@@ -95,6 +98,7 @@ function openStream(pathOrQuery = "/api/events", headersMap: Record<string, stri
     close: () => {
       socket?.destroy();
       pending.abort();
+      server.close();
     },
   };
 }
