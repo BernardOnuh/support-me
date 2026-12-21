@@ -92,8 +92,11 @@ sets
 for all of its steps. The drift check needs a separate empty `prisma_shadow`
 database (`createdb prisma_shadow` locally). The two seed runs smoke-test
 seed idempotency. `npm test` runs Jest tests, including HTTP route tests using
-Supertest, with Prisma mocked. `npm run test:integration` runs the Postgres
-integration suite. `npm run lint` runs ESLint using the flat config in
+Supertest, with Prisma mocked, and enforces a minimum coverage threshold for
+`src/` (see `backend/jest.config.js`). `npm run test:integration` runs the
+Postgres integration suites (donations, subscriptions, goal races, withdrawals,
+account export/delete, the creator wallet unique index and money constraints;
+see [backend/README.md](backend/README.md#postgres-integration-tests)). `npm run lint` runs ESLint using the flat config in
 [`backend/eslint.config.mjs`](backend/eslint.config.mjs), including the
 type-aware `@typescript-eslint/no-floating-promises` rule (an un-awaited,
 uncaught promise in an Express route handler or the subscription executor's
@@ -255,8 +258,9 @@ tracked separately from linting/CI setup.
 
 ## Coverage Expectations
 
-There is currently no configured coverage report or minimum percentage enforced
-by CI. The Playwright project covers Chromium only, and its fixtures mock the
+The backend enforces a minimum coverage threshold (statements, branches,
+functions and lines for `src/`) through `npm test`, so CI fails on a regression;
+there is no enforced percentage for the frontend or contracts. The Playwright project covers Chromium only, and its fixtures mock the
 wallet and backend boundaries; it does not validate live wallet-provider,
 backend deployment, or testnet behavior.
 
@@ -267,6 +271,6 @@ network errors. Prefer focused Vitest/Testing Library tests for frontend
 interactions, Jest/Supertest tests for backend routes and services, and Rust
 unit tests for contract behavior. Use Playwright when a change affects a
 complete browser workflow; it complements rather than replaces focused tests.
-Do not skip or weaken a test to make a change pass. No fixed coverage
-percentage is expected; tests should exercise the new behavior and its
+Do not skip or weaken a test to make a change pass. Beyond the backend
+threshold no per-change percentage is expected; tests should exercise the new behavior and its
 meaningful failure cases.
