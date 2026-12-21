@@ -295,7 +295,7 @@ Emitted whenever the maximum donation amount guardrail changes.
   }
   ```
 
-#### 2.14a. `TokenMinDonationChangedEvent`
+#### 2.14.1. `TokenMinDonationChangedEvent`
 Emitted whenever a per-token minimum donation override changes (`set_token_min_donation` or the `SetTokenMinDonation` `AdminAction`). The global `min_don` event is unchanged and is not emitted for per-token changes.
 
 - **Topic Schema**: `["tok_min", token: Address]`
@@ -309,7 +309,7 @@ Emitted whenever a per-token minimum donation override changes (`set_token_min_d
   }
   ```
 
-#### 2.14b. `TokenMaxDonationChangedEvent`
+#### 2.14.2. `TokenMaxDonationChangedEvent`
 Emitted whenever a per-token maximum donation override changes (`set_token_max_donation` or the `SetTokenMaxDonation` `AdminAction`).
 
 - **Topic Schema**: `["tok_max", token: Address]`

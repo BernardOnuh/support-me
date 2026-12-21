@@ -80,7 +80,7 @@ export const CONTRACT_ERRORS: Record<number, string> = {
   33: "You cannot donate or subscribe to yourself.",
   34: "This admin action is not supported by the donation contract.",
   35: "Timelock delay exceeds the proposal lifetime.",
-  35: "Invalid timelock delay.",
+  36: "The admin set is already at its maximum size.",
 };
 
 /**
@@ -117,7 +117,7 @@ export const REGISTRY_ERRORS: Record<number, string> = {
   28: "Username change limit reached.",
   29: "Username does not match the creator's current username.",
   30: "Timelock delay exceeds the proposal lifetime.",
-  30: "Invalid timelock delay.",
+  31: "The admin set is already at its maximum size.",
 };
 
 const CONTRACT_ERROR_TABLES: Record<ContractErrorDomain, Record<number, string>> = {

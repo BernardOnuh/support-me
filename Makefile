@@ -1,4 +1,4 @@
-.PHONY: all build build-contracts test lint deploy-testnet setup-tokens check-tokens format clean
+.PHONY: all build build-contracts test lint deploy-testnet setup-tokens check-tokens check-drift format clean
 
 all: build
 
@@ -22,6 +22,11 @@ setup-tokens:
 # Requires frontend dependencies installed: cd frontend && npm ci
 check-tokens:
 	node scripts/check-token-allowlist.mjs
+
+# Contract/off-chain drift checks, the same two commands as CI's type-drift job.
+check-drift:
+	node scripts/check-contract-types.mjs
+	node scripts/check-contract-error-drift.mjs
 
 format:
 	cargo fmt --all

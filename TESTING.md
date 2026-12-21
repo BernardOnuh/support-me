@@ -216,7 +216,7 @@ local commands mirror each job:
 | `frontend` | Type check, translation parity, lint, Vitest tests and production build | Commands in [Frontend](#frontend) |
 | `e2e` | Playwright Chromium suite against the Next.js app | `npx playwright install --with-deps chromium && npm run test:e2e` in `frontend/` |
 | `dependency-review` | Pull requests only: flags new high-severity (or above) vulnerable dependency changes | GitHub's [Dependency Review Action](https://github.com/actions/dependency-review-action) — no local equivalent |
-| `type-drift` | Contract event structs in Rust match `docs/architecture/contract-events.md` and their off-chain mirrors | `node scripts/check-contract-types.mjs` |
+| `type-drift` | Contract event structs in Rust match `docs/architecture/contract-events.md` and their off-chain mirrors; contract error enums match `frontend/lib/contract.ts` | `make check-drift` (runs `node scripts/check-contract-types.mjs` and `node scripts/check-contract-error-drift.mjs`) |
 | `test-all` | Aggregate gate: passes when every job above succeeded or was skipped | No local command |
 
 Notes:
@@ -229,7 +229,9 @@ Notes:
   `contracts/creator-registry/src/lib.rs` and compares them field by field with
   `docs/architecture/contract-events.md`, the backend event listener and
   `eventBus` interface, the frontend SSE payload types, and the shared
-  `contracttype` mirrors in `contracts/common`.
+  `contracttype` mirrors in `contracts/common`. A second step,
+  `scripts/check-contract-error-drift.mjs`, checks the error enums against
+  `frontend/lib/contract.ts`. Run both locally with `make check-drift`.
 - **Contracts** installs the exact 1.92.0 toolchain from
   [`rust-toolchain.toml`](rust-toolchain.toml); see
   [Contract build and WASM size budget](#contract-build-and-wasm-size-budget)
