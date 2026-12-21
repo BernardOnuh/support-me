@@ -113,7 +113,7 @@ describe('MagicLinkVerifyPage', () => {
 
     render(<MagicLinkVerifyPage />);
 
-    await screen.findByText(/./);
+    expect(await screen.findByText('Invalid sign-in link')).toBeInTheDocument();
     expect(replaceState).toHaveBeenCalledWith(null, '', '/auth/magic-link/verify');
     replaceState.mockRestore();
   });

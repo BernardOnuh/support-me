@@ -5,7 +5,6 @@ import Image from 'next/image';
 import * as StellarSdk from '@stellar/stellar-sdk';
 import { NextIntlClientProvider, useTranslations } from 'next-intl';
 import { notify } from '@/lib/notify';
-import { SITE_URL } from '@/lib/site';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { PartyIcon, TwitterIcon, LinkIcon } from '@hugeicons/core-free-icons';
 import { connectWallet, addTrustline, isWalletOnTestnet } from '@/lib/wallet';
@@ -35,6 +34,7 @@ import { Skeleton } from '@/components/Skeleton';
 import { TipJarLoader } from '@/components/TipJarLoader';
 import { LanguageSwitcher } from '@/components/LanguageSwitcher';
 import { getMessages, useDocumentLang, useLocalePreference, type Locale } from '@/lib/i18n';
+import { profileUrl as buildProfileUrl } from '@/lib/siteUrl';
 import { THEME_LAYOUTS, normalizeTheme, themeStyle, type ProfileTheme } from '@/lib/theme';
 
 
@@ -716,7 +716,7 @@ function CreatorProfileView({ username, locale, onLocaleChange }: CreatorProfile
   const socialEntries = Object.entries(socialLinks).filter(([, url]) => isHttpUrl(url));
 
   const displayName = creator.displayName || creator.username;
-  const profileUrl = `${SITE_URL}/${creator.username}`;
+  const profileUrl = buildProfileUrl(creator.username);
 
   const handleCopyLink = async () => {
     try {

@@ -1,7 +1,9 @@
 import type { MetadataRoute } from 'next';
-import { SITE_URL as baseUrl } from '@/lib/site';
+import { getSiteUrl } from '@/lib/siteUrl';
 
 export default function robots(): MetadataRoute.Robots {
+  const baseUrl = getSiteUrl();
+
   return {
     rules: [
       {

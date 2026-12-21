@@ -488,7 +488,10 @@ describe("SorobanEventListener event processing & reconciliation", () => {
 });
 
 describe("SorobanEventListener donated reconciliation (#259)", () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    // Drain any fire-and-forget notifications left pending by earlier tests
+    // before resetting call counts, so they cannot leak into this test.
+    await flushNotifications();
     jest.clearAllMocks();
     // Default the creator lookup to unknown so a test that forgets to stub it
     // fails loudly (no row written) rather than silently creating one.

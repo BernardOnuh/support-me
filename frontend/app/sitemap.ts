@@ -1,5 +1,5 @@
 import type { MetadataRoute } from 'next';
-import { SITE_URL as baseUrl } from '@/lib/site';
+import { getSiteUrl } from '@/lib/siteUrl';
 
 // A fixed lastmod for static pages keeps the sitemap stable across requests
 // instead of changing on every render. Kept in sync with the backend sitemap's
@@ -7,6 +7,8 @@ import { SITE_URL as baseUrl } from '@/lib/site';
 const STATIC_LAST_MODIFIED = new Date('2026-09-01T00:00:00.000Z');
 
 export default function sitemap(): MetadataRoute.Sitemap {
+  const baseUrl = getSiteUrl();
+
   return [
     {
       url: `${baseUrl}/`,

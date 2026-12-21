@@ -4,7 +4,7 @@ import { useRef } from 'react';
 import { QRCodeCanvas, QRCodeSVG } from 'qrcode.react';
 import { notify } from '@/lib/notify';
 import { downloadBlob } from '@/lib/download';
-import { SITE_URL } from '@/lib/site';
+import { profileUrl as buildProfileUrl } from '@/lib/siteUrl';
 
 interface QrCodeCardCreator {
   username: string;
@@ -43,7 +43,7 @@ function canvasToPngFile(canvas: HTMLCanvasElement, filename: string): Promise<F
  */
 export function QrCodeCard({ creator }: QrCodeCardProps) {
   const downloadCanvasRef = useRef<HTMLCanvasElement>(null);
-  const profileUrl = `${SITE_URL}/${creator.username}`;
+  const profileUrl = buildProfileUrl(creator.username);
   const pngFilename = `${creator.username}-supportme-qr.png`;
   const qrLabel = `QR code linking to @${creator.username}'s SupportMe donation page`;
 

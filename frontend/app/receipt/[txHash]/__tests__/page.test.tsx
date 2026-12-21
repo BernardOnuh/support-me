@@ -156,10 +156,10 @@ describe('ReceiptPage (#448)', () => {
     expect(screen.queryByText('Message')).not.toBeInTheDocument();
   });
 
-  it('shows Invalid Date for an unparseable timestamp', async () => {
+  it('shows Unknown for an unparseable timestamp', async () => {
     await renderReceipt('amount=25&timestamp=not-a-date');
 
-    await waitFor(() => expect(screen.getByText('Invalid Date')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('Unknown')).toBeInTheDocument());
   });
 
   it('links the transaction hash to the Stellar explorer', async () => {

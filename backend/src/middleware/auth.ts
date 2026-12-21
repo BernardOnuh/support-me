@@ -69,7 +69,8 @@ export function parseCookie(header: string | undefined, key: string): string | u
 // `AuthRequest` isn't assignable where Express expects one accepting
 // `Request`, even though this function only ever runs within this app's own
 // Express instance. The cast narrows in exactly one place instead of 16.
-export const authMiddleware: RequestHandler = asyncHandler(async (req, res, next) => {
+function createAuthMiddleware(allowDeleted: boolean): RequestHandler {
+  return asyncHandler(async (req, res, next) => {
   const authReq = req as AuthRequest;
   const authHeader = authReq.headers.authorization?.split(' ')[1];
   const cookieToken = parseCookie(req.headers.cookie, 'token');
@@ -101,13 +102,20 @@ export const authMiddleware: RequestHandler = asyncHandler(async (req, res, next
   // lifetime (#270). Wrapped in asyncHandler so a DB error here (Express 4
   // does not forward a rejected async-middleware promise to next() on its
   // own) reaches the error handler instead of hanging the request.
-  if (await isUserDeleted(decoded.id)) {
+  if (!allowDeleted && (await isUserDeleted(decoded.id))) {
     return next(new UnauthorizedError('This account no longer exists'));
   }
 
   authReq.user = decoded;
   next();
-});
+  });
+}
+
+export const authMiddleware: RequestHandler = createAuthMiddleware(false);
+
+// Used by POST /api/account/delete so a validly-signed token for an
+// already-deleted account reaches the idempotent handler instead of a 401.
+export const authMiddlewareAllowDeleted: RequestHandler = createAuthMiddleware(true);
 
 export const generateToken = (userId: number, walletAddress: string | null): string => {
   return signToken(userId, walletAddress);

@@ -10,7 +10,7 @@ import {
 import { notify } from '@/lib/notify';
 import { QrCodeCard } from '@/components/QrCodeCard';
 import { useFocusTrap } from '@/lib/useFocusTrap';
-import { SITE_URL } from '@/lib/site';
+import { profileUrl as buildProfileUrl } from '@/lib/siteUrl';
 
 export interface ShareModalCreator {
   username: string;
@@ -52,10 +52,7 @@ export function ShareModal({
     onEscape: onClose,
   });
 
-  const profileUrl =
-    typeof window !== 'undefined'
-      ? `${window.location.origin}/${creator.username}`
-      : `${SITE_URL}/${creator.username}`;
+  const profileUrl = buildProfileUrl(creator.username);
 
   const handleCopy = async () => {
     if (!profileUrl) return;

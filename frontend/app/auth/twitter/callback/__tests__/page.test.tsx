@@ -116,7 +116,7 @@ describe('TwitterCallbackPage', () => {
 
     render(<TwitterCallbackPage />);
 
-    await screen.findByText(/./);
+    expect(await screen.findByText('Sign-in cancelled')).toBeInTheDocument();
     expect(replaceState).toHaveBeenCalledWith(null, '', '/auth/twitter/callback');
     replaceState.mockRestore();
   });

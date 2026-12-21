@@ -78,8 +78,8 @@ describe('QrCodeCard', () => {
   it('renders the profile URL and the QR code', () => {
     render(<QrCodeCard creator={creator} />);
 
-    expect(screen.getByText('https://support-mee.vercel.app/alice')).toBeInTheDocument();
-    expect(screen.getByTestId('qr-svg')).toHaveAttribute('data-value', 'https://support-mee.vercel.app/alice');
+    expect(screen.getByText(`${window.location.origin}/alice`)).toBeInTheDocument();
+    expect(screen.getByTestId('qr-svg')).toHaveAttribute('data-value', `${window.location.origin}/alice`);
   });
 
   it('reflects the current username, not a captured initial value', () => {
@@ -181,7 +181,7 @@ describe('QrCodeCard', () => {
 
       await waitFor(() => expect(share).toHaveBeenCalledOnce());
       const data = share.mock.calls[0][0] as ShareData;
-      expect(data.url).toBe('https://support-mee.vercel.app/alice');
+      expect(data.url).toBe(`${window.location.origin}/alice`);
       expect(data.files?.[0].name).toBe('alice-supportme-qr.png');
     });
 
@@ -203,7 +203,7 @@ describe('QrCodeCard', () => {
       render(<QrCodeCard creator={creator} />);
       fireEvent.click(screen.getByRole('button', { name: 'Share' }));
 
-      await waitFor(() => expect(writeText).toHaveBeenCalledWith('https://support-mee.vercel.app/alice'));
+      await waitFor(() => expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/alice`));
       expect(notify.success).toHaveBeenCalledWith('Profile link copied to clipboard');
     });
 
@@ -228,7 +228,7 @@ describe('QrCodeCard', () => {
       render(<QrCodeCard creator={creator} />);
       fireEvent.click(screen.getByRole('button', { name: 'Share' }));
 
-      await waitFor(() => expect(writeText).toHaveBeenCalledWith('https://support-mee.vercel.app/alice'));
+      await waitFor(() => expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/alice`));
     });
   });
 });

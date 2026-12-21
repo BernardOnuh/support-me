@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { QRCodeCanvas } from 'qrcode.react';
 import { toast } from 'sonner';
 import { downloadBlob } from '@/lib/download';
-import { SITE_URL } from '@/lib/site';
+import { profileUrl as buildProfileUrl } from '@/lib/siteUrl';
 
 interface ShareCardCreator {
   username: string;
@@ -68,7 +68,7 @@ export function ShareCard({ creator, donations, onClose }: ShareCardProps) {
   const qrRef = useRef<HTMLCanvasElement>(null);
   const modalRef = useRef<HTMLDivElement>(null);
 
-  const profileUrl = `${SITE_URL}/${creator.username}`;
+  const profileUrl = buildProfileUrl(creator.username);
   const name = creator.displayName || creator.username;
 
   // Same "assume the goal is in whichever asset the creator accepts, XLM
@@ -261,7 +261,6 @@ export function ShareCard({ creator, donations, onClose }: ShareCardProps) {
     return () => {
       cancelled = true;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [size, creator, goal, goalCurrency, goalPct, goalReceived, name, profileUrl]);
 
   const handleDownload = () => {

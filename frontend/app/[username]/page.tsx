@@ -4,7 +4,7 @@ import { notFound } from 'next/navigation';
 import CreatorProfileClient from './CreatorProfileClient';
 import { fetchCreatorSummary, type CreatorSummary } from './creator-summary';
 import { DEFAULT_LOCALE, LOCALE_COOKIE_NAME, isSupportedLocale, type Locale } from '@/lib/locale';
-import { SITE_URL } from '@/lib/site';
+import { profileUrl } from '@/lib/siteUrl';
 
 type ParamsPromise = Promise<{ username: string }>;
 
@@ -90,7 +90,7 @@ async function readLocaleCookie(): Promise<Locale> {
 function buildCreatorJsonLd(creator: CreatorSummary) {
   const name = creator.displayName || creator.username;
   const description = creator.bio?.trim() || `Support ${name} with a tip on SupportMe.`;
-  const url = `${SITE_URL}/${creator.username}`;
+  const url = profileUrl(creator.username);
 
   return {
     '@context': 'https://schema.org',
