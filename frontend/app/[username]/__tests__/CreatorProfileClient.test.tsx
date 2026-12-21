@@ -65,7 +65,7 @@ const { mockLoadAccount } = vi.hoisted(() => ({
   mockLoadAccount: vi.fn().mockResolvedValue({ balances: [] }),
 }));
 
-// lib/assets.js's ASSETS registry is gated on NEXT_PUBLIC_USDC_ISSUER /
+// lib/assets.ts's ASSETS registry is gated on NEXT_PUBLIC_USDC_ISSUER /
 // NEXT_PUBLIC_USDT_ISSUER at module-load time (see lib/__tests__/assets.test.ts
 // for that logic in isolation). Here we only care about how
 // CreatorProfileClient consumes availableAssetCodes()/getAsset() against

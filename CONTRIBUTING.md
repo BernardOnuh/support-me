@@ -118,7 +118,7 @@ every pull request. Run the local equivalents below before pushing (see
 
 - **Repo drift & link checks** (from the repo root):
   - `node scripts/check-env-example-drift.js` (`.env.example` contract ID parity)
-  - `node scripts/check-contract-event-drift.js` (contract event structs vs. `docs/architecture/contract-events.md`)
+  - `node scripts/check-contract-types.mjs` (contract event structs vs. `docs/architecture/contract-events.md` and their off-chain mirrors)
   - `find README.md CONTRIBUTING.md TESTING.md docs -type f -name '*.md' -print0 | xargs -0 lychee --offline --no-progress` (markdown link check)
 - **Contracts** (from the repo root):
   - `cargo fmt --all -- --check`

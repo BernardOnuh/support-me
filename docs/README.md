@@ -24,6 +24,10 @@ document under `docs/`, add a link to it here.
   demo.
 - [Architecture overview](architecture.md): components, data flow and how the
   frontend, backend and contracts fit together.
+- [Architecture](arch.md): the three layers, on-chain contracts, backend and
+  frontend, and how they fit together.
+- [Accessibility audit](access.md): WCAG 2.1 AA audit and remediation report
+  for the web application.
 
 ## Backend & API
 

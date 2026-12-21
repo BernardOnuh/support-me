@@ -79,6 +79,7 @@ export const CONTRACT_ERRORS: Record<number, string> = {
   32: "Invalid donation limits: minimum cannot exceed maximum.",
   33: "You cannot donate or subscribe to yourself.",
   34: "This admin action is not supported by the donation contract.",
+  35: "Invalid timelock delay.",
 };
 
 /**
@@ -114,6 +115,7 @@ export const REGISTRY_ERRORS: Record<number, string> = {
   27: "Creator is not registered.",
   28: "Username change limit reached.",
   29: "Username does not match the creator's current username.",
+  30: "Invalid timelock delay.",
 };
 
 const CONTRACT_ERROR_TABLES: Record<ContractErrorDomain, Record<number, string>> = {
