@@ -59,6 +59,9 @@ export default function DashboardPage() {
   const { creator, loading, error: creatorError, invalidate } = useCreator();
   const [donations, setDonations] = useState<Donation[]>([]);
   const [withdrawals, setWithdrawals] = useState<Withdrawal[]>([]);
+  const [withdrawalPage, setWithdrawalPage] = useState(1);
+  const [hasMoreWithdrawals, setHasMoreWithdrawals] = useState(false);
+  const [loadingMoreWithdrawals, setLoadingMoreWithdrawals] = useState(false);
   const [donationPage, setDonationPage] = useState(1);
   const [hasMoreDonations, setHasMoreDonations] = useState(false);
   const [totalDonations, setTotalDonations] = useState<number | null>(null);
@@ -100,7 +103,7 @@ export default function DashboardPage() {
           credentials: 'include',
           headers: authHeaders,
         }),
-        fetch(`${API_URL}/api/withdrawals?creatorUsername=${encodeURIComponent(creator.username)}`, {
+        fetch(`${API_URL}/api/withdrawals?creatorUsername=${encodeURIComponent(creator.username)}&page=1&limit=20`, {
           credentials: 'include',
           headers: authHeaders,
         }),
@@ -128,7 +131,16 @@ export default function DashboardPage() {
       }
 
       const withdrawalsData = await resWithdrawals.json();
-      setWithdrawals(Array.isArray(withdrawalsData) ? withdrawalsData : []);
+      const withdrawalItems: Withdrawal[] = Array.isArray(withdrawalsData)
+        ? withdrawalsData
+        : withdrawalsData.items || [];
+      setWithdrawals(withdrawalItems);
+      setWithdrawalPage(1);
+      if (!Array.isArray(withdrawalsData) && withdrawalsData.pagination) {
+        setHasMoreWithdrawals(withdrawalsData.pagination.page < withdrawalsData.pagination.totalPages);
+      } else {
+        setHasMoreWithdrawals(false);
+      }
     } catch (err) {
       setError((err as Error).message || 'The server returned an error. Please try again.');
     }
@@ -245,6 +257,35 @@ export default function DashboardPage() {
       notify.error('Could not load more donations', err);
     } finally {
       setLoadingMoreDonations(false);
+    }
+  };
+
+  const loadMoreWithdrawals = async () => {
+    if (!creator || loadingMoreWithdrawals || !hasMoreWithdrawals) return;
+    setLoadingMoreWithdrawals(true);
+    try {
+      const nextPage = withdrawalPage + 1;
+      const response = await fetch(
+        `${API_URL}/api/withdrawals?creatorUsername=${encodeURIComponent(creator.username)}&page=${nextPage}&limit=20`,
+        { credentials: 'include', headers: token ? { Authorization: `Bearer ${token}` } : {} }
+      );
+      if (!response.ok) throw new Error('The server returned an error. Please try again.');
+      const data = await response.json();
+      const newItems: Withdrawal[] = Array.isArray(data) ? data : data.items || [];
+      setWithdrawals((current) => [
+        ...current,
+        ...newItems.filter((item) => !current.some((existing) => existing.id === item.id)),
+      ]);
+      setWithdrawalPage(nextPage);
+      if (!Array.isArray(data) && data.pagination) {
+        setHasMoreWithdrawals(nextPage < data.pagination.totalPages);
+      } else {
+        setHasMoreWithdrawals(false);
+      }
+    } catch (err) {
+      notify.error('Could not load more withdrawals', err);
+    } finally {
+      setLoadingMoreWithdrawals(false);
     }
   };
 
@@ -717,6 +758,18 @@ export default function DashboardPage() {
               <p className="text-center text-xs text-muted font-bold mt-4 pt-4 border-t border-ink/10">
                 All {totalDonations} donations loaded
               </p>
+            )}
+            {hasMoreWithdrawals && (
+              <div className="mt-4 flex justify-center">
+                <button
+                  type="button"
+                  onClick={loadMoreWithdrawals}
+                  disabled={loadingMoreWithdrawals}
+                  className="btn-brutal btn-brutal-white w-full sm:w-auto"
+                >
+                  {loadingMoreWithdrawals ? 'Loading…' : 'Load older withdrawals'}
+                </button>
+              </div>
             )}
           </div>
         </main>

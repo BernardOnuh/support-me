@@ -1,7 +1,10 @@
 jest.mock("../../prisma", () => ({
   __esModule: true,
   default: {
-    subscription: { findMany: jest.fn().mockResolvedValue([]) },
+    subscription: {
+      findMany: jest.fn().mockResolvedValue([]),
+      count: jest.fn().mockResolvedValue(0),
+    },
     user: { findUnique: jest.fn().mockResolvedValue({ deletedAt: null }) },
   },
 }));

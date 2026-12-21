@@ -7,6 +7,7 @@ jest.mock("../../prisma", () => ({
     },
     withdrawal: {
       findMany: jest.fn(),
+      count: jest.fn(),
       findUnique: jest.fn(),
       create: jest.fn(),
     },
@@ -20,11 +21,16 @@ import { generateToken } from "../../middleware/auth";
 
 const mockedPrisma = prisma as unknown as {
   creator: { findUnique: jest.Mock };
-  withdrawal: { findMany: jest.Mock; findUnique: jest.Mock; create: jest.Mock };
+  withdrawal: { findMany: jest.Mock; count: jest.Mock; findUnique: jest.Mock; create: jest.Mock };
 };
 
 describe("GET /api/withdrawals", () => {
   const token = generateToken(1, "GUSERADDRESS");
+
+  beforeEach(() => {
+    mockedPrisma.withdrawal.findMany.mockReset();
+    mockedPrisma.withdrawal.count.mockReset().mockResolvedValue(0);
+  });
 
   it("rejects anonymous requests", async () => {
     const res = await request(app).get("/api/withdrawals");
@@ -36,16 +42,74 @@ describe("GET /api/withdrawals", () => {
   it("returns only the authenticated user's withdrawals", async () => {
     const withdrawals = [{ id: 1, creatorId: 1, amountIn: 5, currency: "USDC" }];
     mockedPrisma.withdrawal.findMany.mockResolvedValue(withdrawals);
+    mockedPrisma.withdrawal.count.mockResolvedValue(1);
 
     const res = await request(app)
       .get("/api/withdrawals")
       .set("Authorization", `Bearer ${token}`);
 
     expect(res.status).toBe(200);
-    expect(res.body).toEqual(withdrawals);
+    expect(res.body.items).toEqual(withdrawals);
+    expect(res.body.pagination).toEqual({
+      page: 1,
+      limit: 20,
+      total: 1,
+      totalPages: 1,
+      nextCursor: null,
+    });
     expect(mockedPrisma.withdrawal.findMany).toHaveBeenCalledWith({
       orderBy: { createdAt: "desc" },
       where: { creator: { userId: 1 } },
+      skip: 0,
+      take: 20,
+    });
+  });
+
+  it("caps the page size at the maximum of 100", async () => {
+    mockedPrisma.withdrawal.findMany.mockResolvedValue([]);
+    mockedPrisma.withdrawal.count.mockResolvedValue(0);
+
+    const res = await request(app)
+      .get("/api/withdrawals")
+      .set("Authorization", `Bearer ${token}`)
+      .query({ limit: 100 });
+
+    expect(res.status).toBe(200);
+    expect(mockedPrisma.withdrawal.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ skip: 0, take: 100 })
+    );
+  });
+
+  it("rejects a page size above the maximum", async () => {
+    const res = await request(app)
+      .get("/api/withdrawals")
+      .set("Authorization", `Bearer ${token}`)
+      .query({ limit: 101 });
+
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe("VALIDATION_ERROR");
+    expect(mockedPrisma.withdrawal.findMany).not.toHaveBeenCalled();
+  });
+
+  it("returns the next page and a nextCursor when more rows exist", async () => {
+    mockedPrisma.withdrawal.findMany.mockResolvedValue([{ id: 21 }]);
+    mockedPrisma.withdrawal.count.mockResolvedValue(41);
+
+    const res = await request(app)
+      .get("/api/withdrawals")
+      .set("Authorization", `Bearer ${token}`)
+      .query({ page: 2, limit: 20 });
+
+    expect(res.status).toBe(200);
+    expect(mockedPrisma.withdrawal.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ skip: 20, take: 20 })
+    );
+    expect(res.body.pagination).toEqual({
+      page: 2,
+      limit: 20,
+      total: 41,
+      totalPages: 3,
+      nextCursor: "3",
     });
   });
 
@@ -60,6 +124,8 @@ describe("GET /api/withdrawals", () => {
     expect(mockedPrisma.withdrawal.findMany).toHaveBeenCalledWith({
       orderBy: { createdAt: "desc" },
       where: { creator: { userId: 1, username: "bob" } },
+      skip: 0,
+      take: 20,
     });
   });
 });

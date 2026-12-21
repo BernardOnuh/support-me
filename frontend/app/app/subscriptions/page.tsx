@@ -40,6 +40,9 @@ function formatInterval(intervalSecs: number): string {
 function SubscriptionsList() {
   const { user, token } = useAuth();
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
+  const [page, setPage] = useState(1);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [retryNonce, setRetryNonce] = useState(0);
@@ -59,7 +62,7 @@ function SubscriptionsList() {
     setLoadError(false);
     setLoading(true);
 
-    fetchWithRetry(`${API_URL}/api/subscriptions?supporterAddress=${encodeURIComponent(user.walletAddress)}`, {
+    fetchWithRetry(`${API_URL}/api/subscriptions?supporterAddress=${encodeURIComponent(user.walletAddress)}&page=1&limit=20`, {
       credentials: 'include',
       headers,
     })
@@ -73,7 +76,17 @@ function SubscriptionsList() {
         if (!res.ok) throw new Error('The server returned an error. Please try again.');
         return res.json();
       })
-      .then(setSubscriptions)
+      .then((data) => {
+        const items: Subscription[] = Array.isArray(data) ? data : data.items ?? [];
+        setSubscriptions(items);
+        if (!Array.isArray(data) && data.pagination) {
+          setPage(data.pagination.page);
+          setHasMore(data.pagination.page < data.pagination.totalPages);
+        } else {
+          setPage(1);
+          setHasMore(false);
+        }
+      })
       .catch((err) => {
         setLoadError(true);
         if (isNetworkError(err)) return;
@@ -85,6 +98,36 @@ function SubscriptionsList() {
       })
       .finally(() => setLoading(false));
   }, [user?.walletAddress, token, retryNonce]);
+
+  const loadMore = async () => {
+    if (!user?.walletAddress || loadingMore || !hasMore) return;
+    setLoadingMore(true);
+    const headers: Record<string, string> = {};
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+    try {
+      const res = await fetchWithRetry(
+        `${API_URL}/api/subscriptions?supporterAddress=${encodeURIComponent(user.walletAddress)}&page=${page + 1}&limit=20`,
+        { credentials: 'include', headers }
+      );
+      if (!res.ok) throw new Error('The server returned an error. Please try again.');
+      const data = await res.json();
+      const items: Subscription[] = Array.isArray(data) ? data : data.items ?? [];
+      setSubscriptions((prev) => [
+        ...prev,
+        ...items.filter((item) => !prev.some((existing) => existing.id === item.id)),
+      ]);
+      if (!Array.isArray(data) && data.pagination) {
+        setPage(data.pagination.page);
+        setHasMore(data.pagination.page < data.pagination.totalPages);
+      } else {
+        setHasMore(false);
+      }
+    } catch (err) {
+      notify.error('Could not load more subscriptions', err);
+    } finally {
+      setLoadingMore(false);
+    }
+  };
 
   const handleCancel = async (subscription: Subscription) => {
     if (!user?.walletAddress) return;
@@ -244,6 +287,18 @@ function SubscriptionsList() {
                 )}
               </div>
             ))}
+            {hasMore && (
+              <div className="pt-2 flex justify-center">
+                <button
+                  type="button"
+                  onClick={loadMore}
+                  disabled={loadingMore}
+                  className="btn-brutal btn-brutal-white text-sm py-2 px-4"
+                >
+                  {loadingMore ? 'Loading…' : 'Load more'}
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>

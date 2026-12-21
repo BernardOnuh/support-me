@@ -7,6 +7,7 @@ jest.mock("../../prisma", () => ({
     },
     subscription: {
       findMany: jest.fn(),
+      count: jest.fn(),
       findUnique: jest.fn(),
       create: jest.fn(),
       update: jest.fn(),
@@ -23,6 +24,7 @@ const mockedPrisma = prisma as unknown as {
   creator: { findUnique: jest.Mock };
   subscription: {
     findMany: jest.Mock;
+    count: jest.Mock;
     findUnique: jest.Mock;
     create: jest.Mock;
     update: jest.Mock;
@@ -37,6 +39,11 @@ describe("GET /api/subscriptions", () => {
   // must present a token for the wallet whose subscriptions they expect.
   const token = generateToken(1, SUPPORTER);
   const auth = { Authorization: `Bearer ${token}` };
+
+  beforeEach(() => {
+    mockedPrisma.subscription.findMany.mockReset();
+    mockedPrisma.subscription.count.mockReset().mockResolvedValue(0);
+  });
 
   it("rejects requests without an auth token", async () => {
     const res = await request(app).get("/api/subscriptions");
@@ -54,11 +61,19 @@ describe("GET /api/subscriptions", () => {
       },
     ];
     mockedPrisma.subscription.findMany.mockResolvedValue(subscriptions);
+    mockedPrisma.subscription.count.mockResolvedValue(1);
 
     const res = await request(app).get("/api/subscriptions").set(auth);
 
     expect(res.status).toBe(200);
-    expect(res.body).toEqual(subscriptions);
+    expect(res.body.items).toEqual(subscriptions);
+    expect(res.body.pagination).toEqual({
+      page: 1,
+      limit: 20,
+      total: 1,
+      totalPages: 1,
+      nextCursor: null,
+    });
     // With no query params the caller's own wallet address is applied, so this
     // can never return another supporter's rows.
     expect(mockedPrisma.subscription.findMany).toHaveBeenCalledWith({
@@ -67,6 +82,56 @@ describe("GET /api/subscriptions", () => {
       include: {
         creator: { select: { username: true, displayName: true, avatarUrl: true } },
       },
+      skip: 0,
+      take: 20,
+    });
+  });
+
+  it("caps the page size at the maximum of 100", async () => {
+    mockedPrisma.subscription.findMany.mockResolvedValue([]);
+    mockedPrisma.subscription.count.mockResolvedValue(0);
+
+    const res = await request(app)
+      .get("/api/subscriptions")
+      .set(auth)
+      .query({ limit: 100 });
+
+    expect(res.status).toBe(200);
+    expect(mockedPrisma.subscription.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ skip: 0, take: 100 })
+    );
+  });
+
+  it("rejects a page size above the maximum", async () => {
+    const res = await request(app)
+      .get("/api/subscriptions")
+      .set(auth)
+      .query({ limit: 101 });
+
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe("VALIDATION_ERROR");
+    expect(mockedPrisma.subscription.findMany).not.toHaveBeenCalled();
+  });
+
+  it("returns the next page and a nextCursor when more rows exist", async () => {
+    mockedPrisma.subscription.findMany.mockResolvedValue([{ id: 21 }]);
+    mockedPrisma.subscription.count.mockResolvedValue(41);
+
+    const res = await request(app)
+      .get("/api/subscriptions")
+      .set(auth)
+      .query({ page: 2, limit: 20 });
+
+    expect(res.status).toBe(200);
+    expect(mockedPrisma.subscription.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ skip: 20, take: 20 })
+    );
+    expect(res.body.pagination).toEqual({
+      page: 2,
+      limit: 20,
+      total: 41,
+      totalPages: 3,
+      nextCursor: "3",
     });
   });
 
@@ -86,6 +151,8 @@ describe("GET /api/subscriptions", () => {
       include: {
         creator: { select: { username: true, displayName: true, avatarUrl: true } },
       },
+      skip: 0,
+      take: 20,
     });
   });
 
