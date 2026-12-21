@@ -61,6 +61,11 @@ vi.mock('sonner', () => ({
   toast: { success: vi.fn(), error: vi.fn() },
 }));
 
+vi.mock('@/lib/csv', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/csv')>('@/lib/csv');
+  return { ...actual, downloadCsv: vi.fn() };
+});
+
 class FakeEventSource {
   static instances: FakeEventSource[] = [];
   url: string;
@@ -660,6 +665,91 @@ describe('DashboardPage', () => {
       expect(screen.getByText('recovered donation')).toBeInTheDocument();
       expect(screen.queryByText('The server returned an error. Please try again.')).not.toBeInTheDocument();
     });
+  });
+
+  it('cancelling a CSV export stops in-flight requests and does not download (#706)', async () => {
+    const { downloadCsv } = await import('@/lib/csv');
+    let resolvePage2: (() => void) | null = null;
+    let page2Requested = false;
+
+    mockFetchByUrl({
+      creator,
+      donations: (url: string) => {
+        if (url.includes('page=2')) {
+          page2Requested = true;
+          return new Promise((resolve) => {
+            resolvePage2 = () =>
+              resolve(
+                jsonResponse({ items: [donation], pagination: { page: 2, totalPages: 2, total: 2 } })
+              );
+          });
+        }
+        return jsonResponse({ items: [donation], pagination: { page: 1, totalPages: 2, total: 2 } });
+      },
+    });
+
+    render(<DashboardPage />);
+    await waitFor(() => expect(screen.getByText('nice work')).toBeInTheDocument());
+
+    const exportBtn = screen.getByRole('button', { name: /export csv/i });
+    expect(exportBtn).toBeEnabled();
+    act(() => {
+      exportBtn.click();
+    });
+
+    const cancelBtn = await screen.findByRole('button', { name: /cancel export/i });
+    expect(page2Requested).toBe(true);
+
+    act(() => {
+      cancelBtn.click();
+    });
+    act(() => {
+      resolvePage2?.();
+    });
+
+    await waitFor(() => expect(screen.getByRole('button', { name: /export csv/i })).toBeInTheDocument());
+    expect(downloadCsv).not.toHaveBeenCalled();
+  });
+
+  it('unmounting the dashboard while exporting aborts the in-flight export fetch (#706)', async () => {
+    const abortedSignals: AbortSignal[] = [];
+
+    mockFetchByUrl({
+      creator,
+      // The export loop uses limit=100; the initial dashboard listing uses limit=20
+      // and must resolve immediately so the Export CSV button becomes enabled.
+      donations: (url: string) => {
+        if (!url.includes('limit=100')) {
+          return jsonResponse({ items: [donation], pagination: { page: 1, totalPages: 1, total: 1 } });
+        }
+        return new Promise((_resolve, reject) => {
+          const call = vi.mocked(fetch).mock.calls.find(
+            ([input]) =>
+              (typeof input === 'string' ? input : input.toString()).includes('limit=100')
+          );
+          const req = (call?.[1] ?? {}) as RequestInit;
+          if (req.signal) {
+            abortedSignals.push(req.signal);
+            req.signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+          }
+        });
+      },
+    });
+
+    const { unmount } = render(<DashboardPage />);
+    await waitFor(() => expect(screen.getByText('nice work')).toBeInTheDocument());
+
+    const exportBtn = screen.getByRole('button', { name: /export csv/i });
+    expect(exportBtn).toBeEnabled();
+    act(() => {
+      exportBtn.click();
+    });
+    await screen.findByRole('button', { name: /cancel export/i });
+
+    unmount();
+
+    expect(abortedSignals.length).toBeGreaterThan(0);
+    expect(abortedSignals[0].aborted).toBe(true);
   });
 
   it('shows a retry card instead of create-username CTA when creator fails to load', () => {

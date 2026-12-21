@@ -314,13 +314,19 @@ export class SorobanEventListener {
           }
         }
 
-        eventBus.emit(DONATION_EVENT, payload);
-
-        await this.reconcileDonation(evt, donor, creator, {
+        const newlyVerified = await this.reconcileDonation(evt, donor, creator, {
           amount: value.amount,
           memo: value.memo || "",
           currency,
         });
+
+        // Emit SSE only after the donation row is persisted and verified, and
+        // only when it newly transitioned into `verified: true` (#678). Emitting
+        // earlier races SSE clients refetching verified donations, and emitting
+        // unconditionally leaks duplicates on lookback replays or skipped rows.
+        if (newlyVerified) {
+          eventBus.emit(DONATION_EVENT, payload);
+        }
         return true;
       }
 
@@ -503,13 +509,17 @@ export class SorobanEventListener {
    * transitions the row into `verified: true` — determined atomically by a
    * conditional `updateMany({ where: { verified: false } })`, so a replay after
    * a restart lookback (or a concurrent client report) never double-counts.
+   *
+   * Returns `true` only when the donation row was newly verified in this call;
+   * replays, unknown creators, constraint violations, and errors return `false`
+   * so callers can keep SSE subscribers silent for non-new events (#678).
    */
   private async reconcileDonation(
     evt: RawEvent,
     donorAddress: string,
     creatorAddress: string,
     onChain: { amount: bigint; memo: string; currency: string }
-  ): Promise<void> {
+  ): Promise<boolean> {
     // walletAddress is not unique on Creator (only User's is), so resolve with
     // findFirst across any creator sharing the wallet address.
     const creator = await prisma.creator.findFirst({
@@ -525,7 +535,7 @@ export class SorobanEventListener {
       console.warn(
         `SorobanEventListener: donated event ${evt.id} references unknown creator wallet ${creatorAddress}; skipping`
       );
-      return;
+      return false;
     }
 
     const amount = Number(onChain.amount) / STROOPS_PER_UNIT;
@@ -592,7 +602,7 @@ export class SorobanEventListener {
         return { donation, reachedGoals };
       });
 
-      if (!result) return;
+      if (!result) return false;
 
       // Notifications run after the transaction commits, and never let a mail
       // failure surface as an event-processing error.
@@ -622,10 +632,12 @@ export class SorobanEventListener {
           );
         }
       });
+
+      return true;
     } catch (err) {
       // A unique-constraint loss means a concurrent writer already owns the
       // on-chain identity; that row's own reconciliation is authoritative.
-      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") return;
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") return false;
       // A CHECK violation means the event contradicts a database invariant
       // (e.g. a zero/negative amount). No retry can make that row valid, so
       // log enough to investigate, skip it, and let the poll advance rather
@@ -637,12 +649,13 @@ export class SorobanEventListener {
             `(creator id ${creator.id}, donor ${donorAddress}):`,
           (err as Error).message
         );
-        return;
+        return false;
       }
       console.error(
         `SorobanEventListener: error reconciling donated event ${evt.id}:`,
         (err as Error).message
       );
+      return false;
     }
   }
 

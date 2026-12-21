@@ -11,6 +11,7 @@ import { notify } from '@/lib/notify';
 import { QrCodeCard } from '@/components/QrCodeCard';
 import { useFocusTrap } from '@/lib/useFocusTrap';
 import { profileUrl as buildProfileUrl } from '@/lib/siteUrl';
+import { SITE_URL } from '@/lib/site';
 
 export interface ShareModalCreator {
   username: string;

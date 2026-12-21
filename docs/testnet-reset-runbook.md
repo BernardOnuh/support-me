@@ -54,38 +54,38 @@ Follow [`contract-deploy-workflow.md`](contract-deploy-workflow.md) to build and
 rustup target add wasm32v1-none
 cargo build --workspace --target wasm32v1-none --release
 
-# 2. Deploy Donation Contract
-DONATION_ID=$(stellar contract deploy \
-  --wasm target/wasm32v1-none/release/donation.wasm \
+# 2. Pre-compute Creator Registry ID from a deploy salt so both constructors
+#    can reference each other atomically at deploy time.
+SALT=$(openssl rand -hex 32)
+REGISTRY_ID=$(stellar contract id wasm --salt "$SALT" \
   --source-account ap-deployer --network testnet)
 
-# 3. Deploy Creator Registry. It has no initialize entrypoint: its
-#    constructor runs in the deploy transaction and takes the admin set and
-#    the donation contract ID as arguments.
-REGISTRY_ID=$(stellar contract deploy \
+# 3. Deploy Donation Contract (constructor-initialized; no initialize entrypoint)
+DONATION_ID=$(stellar contract deploy \
+  --wasm target/wasm32v1-none/release/donation.wasm \
+  --source-account ap-deployer --network testnet -- \
+  --admins "[\"$(stellar keys address ap-deployer)\"]" --threshold 1 --timelock_delay 0 \
+  --registry "$REGISTRY_ID")
+
+# 4. Deploy Creator Registry with the same salt (constructor-initialized)
+ACTUAL_REGISTRY_ID=$(stellar contract deploy \
   --wasm target/wasm32v1-none/release/creator_registry.wasm \
+  --salt "$SALT" \
   --source-account ap-deployer --network testnet -- \
   --admins "[\"$(stellar keys address ap-deployer)\"]" --threshold 1 --timelock_delay 0 \
   --donation_contract "$DONATION_ID")
 
 echo "Donation: $DONATION_ID"
-echo "Registry: $REGISTRY_ID"
+echo "Registry: $ACTUAL_REGISTRY_ID"
 ```
 
 ---
 
-### Step 3: Initialize Contracts & Authorize Tokens
+### Step 3: Configure Contracts & Authorize Tokens
 
-1. **Initialize Donation Contract** (the creator registry was already
-   configured by its constructor in Step 2):
+Both contracts were already initialized by their constructors in Step 2 (neither exposes an `initialize` entrypoint).
 
-   ```bash
-   stellar contract invoke --id $DONATION_ID \
-     --source-account ap-deployer --network testnet -- \
-     initialize --admin $(stellar keys address ap-deployer) --registry $REGISTRY_ID
-   ```
-
-2. **Authorize Subscription Executor**:
+1. **Authorize Subscription Executor**:
 
    ```bash
    stellar contract invoke --id $DONATION_ID \
@@ -93,7 +93,7 @@ echo "Registry: $REGISTRY_ID"
      set_executor --new_executor $(stellar keys address ap-executor)
    ```
 
-3. **Add Tokens to Allowlist**:
+2. **Add Tokens to Allowlist**:
    ```bash
    # Add Native XLM SAC
    NATIVE_SAC="CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC"

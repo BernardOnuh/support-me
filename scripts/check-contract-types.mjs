@@ -41,6 +41,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { checkContractErrorDrift } from './check-contract-error-drift.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -111,6 +112,11 @@ const COMMON_MIRRORS = [
     omitted: ['username', 'created_at'],
     eventOnly: ['amount'],
   },
+];
+
+const REPOINT_EVENT_IDENTITIES = [
+  { file: 'contracts/donation/src/lib.rs', struct: 'RegistryChangedEvent', topic: 'registry_chg' },
+  { file: 'contracts/creator-registry/src/lib.rs', struct: 'DonationContractChangedEvent', topic: 'donation_chg' },
 ];
 
 const problems = [];
@@ -532,6 +538,13 @@ function compareFrontendToBus(subscriptions, cases, constants, interfaces) {
 
 function main() {
   const rustEvents = EVENT_SOURCES.flatMap(parseRustEvents);
+  for (const expected of REPOINT_EVENT_IDENTITIES) {
+    const event = rustEvents.find((candidate) => candidate.file === expected.file && candidate.struct === expected.struct);
+    if (!event || event.topic !== expected.topic) {
+      fail(`${expected.file}: expected ${expected.struct} to emit "${expected.topic}".`);
+    }
+  }
+
   const commonStructs = parseCommonStructs();
   const docEvents = parseDocEvents();
   const { interfaces, constants } = parseBus();
@@ -542,6 +555,9 @@ function main() {
   compareCommonToEvents(commonStructs, rustEvents);
   compareListenerToContracts(rustEvents, cases, interfaces);
   compareFrontendToBus(subscriptions, cases, constants, interfaces);
+
+  const errorDrift = checkContractErrorDrift();
+  for (const problem of errorDrift.problems) fail(problem);
 
   if (problems.length > 0) {
     console.error(`Contract type drift detected (${problems.length} problem(s)):\n`);

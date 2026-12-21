@@ -102,8 +102,6 @@ while the contract is paused.
 #### Configuration and admin
 | Method | Returns |
 |---|---|
-| `initialize(env, admin: Address, registry: Address)` | none |
-| `initialize_multisig(env, admins: Vec<Address>, threshold: u32, timelock_delay: u64, registry: Address)` | none |
 | `bump(env)` | none |
 | `is_admin(env, address: Address)` | `bool` |
 | `is_paused(env)` | `bool` |
@@ -186,7 +184,7 @@ Codes are only unique within one enum.
 | Code | Error Variant |
 |---|---|
 | 3 | `NotInitialized` |
-| 4 | `AlreadyInitialized` |
+| 4 | `AlreadyInitialized` (reserved) |
 | 5 | `Paused` |
 | 6 | `Unauthorized` |
 | 7 | `TokenNotAllowed` |
@@ -216,7 +214,7 @@ Codes are only unique within one enum.
 | 32 | `InvalidDonationLimits` |
 | 33 | `SelfDonation` |
 
-Code 9 is not used.
+Code 4 (`AlreadyInitialized`) is reserved (initialization happens only in `__constructor`). Code 9 is not used.
 
 ### `RegistryError` (`contracts/creator-registry`)
 | Code | Error Variant |
@@ -254,22 +252,22 @@ Code 9 is not used.
 
 ## Deployment and initialization
 
-The donation contract has no `__constructor`. It is configured after deployment by
-calling `initialize(admin, registry)`, or
-`initialize_multisig(admins, threshold, timelock_delay, registry)` for a multi-admin
-setup. The executor that may call `charge_subscription` is set with `set_executor`.
+Both `donation` and `creator-registry` are initialized atomically at deploy time
+through `__constructor` — neither contract exposes `initialize` or
+`initialize_multisig` entrypoints:
 
-The `creator-registry` contract can be configured the same way, with
-`initialize(admin, donation_contract)` or
-`initialize_multisig(...)`, or atomically at deploy time through
-`__constructor(admins, threshold, timelock_delay, donation_contract)`. The admin set
-must be non-empty and free of duplicates, and `threshold` must be between 1 and the
-number of admins.
+- `donation`: `__constructor(admins, threshold, timelock_delay, registry)`
+- `creator-registry`: `__constructor(admins, threshold, timelock_delay, donation_contract)`
+
+The admin set must be non-empty and free of duplicates, and `threshold` must be
+between 1 and the number of admins. The executor that may call
+`charge_subscription` is set with `set_executor` (or via a `SetExecutor` proposal
+in multi-sig setups).
 
 [`scripts/deploy-testnet.sh`](../../scripts/deploy-testnet.sh) (`make deploy-testnet`)
-builds both contracts, deploys them to testnet, calls `initialize` on each so they
-reference one another, sets the executor, and records the addresses in
-`deployments/testnet.json`. See
+builds both contracts, pre-computes the registry address from a deploy salt, deploys
+both contracts with their cross-referencing constructor arguments, sets the executor,
+and records the addresses in `deployments/testnet.json`. See
 [`docs/contract-deploy-workflow.md`](../../docs/contract-deploy-workflow.md) for the
 manual CLI steps and verification.
 

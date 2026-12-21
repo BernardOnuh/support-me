@@ -4,6 +4,7 @@ import {
   BadRequestError,
   ConflictError,
   NotFoundError,
+  ReauthenticationRequiredError,
   UnauthorizedError,
   UnprocessableEntityError,
 } from "../../errors/AppError";
@@ -37,6 +38,14 @@ describe("AppError subclasses", () => {
   it("UnauthorizedError accepts a custom message", () => {
     const err = new UnauthorizedError("Invalid signature");
     expect(err.message).toBe("Invalid signature");
+  });
+
+  it("ReauthenticationRequiredError maps to 401/REAUTH_REQUIRED", () => {
+    const err = new ReauthenticationRequiredError();
+    expect(err).toBeInstanceOf(AppError);
+    expect(err.statusCode).toBe(401);
+    expect(err.code).toBe("REAUTH_REQUIRED");
+    expect(err.message).toBe("Recent authentication required, please sign in again");
   });
 
   it("NotFoundError maps to 404/NOT_FOUND", () => {

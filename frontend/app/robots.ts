@@ -4,6 +4,9 @@ import { getSiteUrl } from '@/lib/siteUrl';
 export default function robots(): MetadataRoute.Robots {
   const baseUrl = getSiteUrl();
 
+import { SITE_URL as baseUrl } from '@/lib/site';
+
+export default function robots(): MetadataRoute.Robots {
   return {
     rules: [
       {

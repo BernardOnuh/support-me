@@ -2,9 +2,10 @@
 
 This guide covers the test suites and checks run by the repository's GitHub
 Actions workflow in [.github/workflows/ci.yml](.github/workflows/ci.yml).
-CI runs on pushes to `main` and pull requests targeting `main`; the workflow
-does not filter by changed paths, so all jobs run for each pull request.
-
+CI runs on pushes to `main` and on every pull request (the `pull_request`
+trigger has no branch filter). The workflow does not filter by changed paths,
+so all jobs run for each pull request.
+ 
 ## Prerequisites
 
 - Node.js 24 (see [`.nvmrc`](.nvmrc), the version CI uses via
@@ -12,8 +13,12 @@ does not filter by changed paths, so all jobs run for each pull request.
   its lockfile needs npm 11's resolver, which is why CI force-installs it
   before `npm ci`) and npm 10+ for the backend (no upgrade needed; Node 24's
   bundled npm already satisfies this).
-- Rust stable and `rustup` for the contract workspace. CI installs the
-  `wasm32v1-none` target for the contract build.
+- Rust 1.92.0, pinned in [`rust-toolchain.toml`](rust-toolchain.toml). CI
+  installs that exact toolchain with the `wasm32v1-none` target and the
+  `rustfmt` and `clippy` components. `cargo-audit` runs on the current
+  `stable` toolchain (`cargo +stable`), because its minimum supported Rust
+  version can be newer than the contracts' pin.
+- Stellar CLI 25.2.0 for the optimized contract build and size check.
 - Chromium for running the frontend browser tests locally.
 
 Install JavaScript dependencies with `npm ci` from the relevant package
@@ -26,16 +31,19 @@ From `frontend/`:
 ```sh
 npm ci
 npx tsc --noEmit
+npm run check:i18n
 npm run lint
 npm test
 npm run build
 ```
 
-`npm test` runs Vitest tests in jsdom. `npm run lint` runs ESLint using the
-flat config in [`frontend/eslint.config.mjs`](frontend/eslint.config.mjs); CI
-runs it as its own step, after the type check and before the test/build
-steps. To run the Playwright end-to-end suite, install Chromium once and then
-run:
+`npm run check:i18n` checks that the translation message keys in
+`frontend/messages/` stay in parity. `npm test` runs Vitest tests in jsdom.
+`npm run lint` runs ESLint using the flat config in
+[`frontend/eslint.config.mjs`](frontend/eslint.config.mjs); CI runs it as its
+own step, after the type check and translation parity check and before the
+test/build steps. To run the Playwright end-to-end suite, install Chromium
+once and then run:
 
 ```sh
 npx playwright install chromium
@@ -62,35 +70,45 @@ From `backend/`:
 ```sh
 npm ci
 npm run lint
-npm test
 npm run build
+npx prisma migrate deploy
+# Drift check: compare committed migrations with schema.prisma. CI creates a
+# fresh `prisma_shadow` database for this step.
+npx prisma migrate diff \
+  --from-migrations prisma/migrations \
+  --to-schema-datamodel prisma/schema.prisma \
+  --shadow-database-url "postgresql://postgres:postgres@localhost:5432/prisma_shadow?schema=public" \
+  --exit-code
+NODE_ENV=test npx prisma db seed
+NODE_ENV=test npx prisma db seed
+npm test
+npm run test:integration
 ```
 
-`npm test` runs Jest tests, including HTTP route tests using Supertest. `npm
-run lint` runs ESLint using the flat config in
+Apply migrations, run the drift check, seed and run integration tests against
+a local PostgreSQL database. CI starts a `postgres:16` service container and
+sets
+`DATABASE_URL=postgresql://postgres:postgres@localhost:5432/supportme?schema=public`
+for all of its steps. The drift check needs a separate empty `prisma_shadow`
+database (`createdb prisma_shadow` locally). The two seed runs smoke-test
+seed idempotency. `npm test` runs Jest tests, including HTTP route tests using
+Supertest, with Prisma mocked. `npm run test:integration` runs the Postgres
+integration suite. `npm run lint` runs ESLint using the flat config in
 [`backend/eslint.config.mjs`](backend/eslint.config.mjs), including the
 type-aware `@typescript-eslint/no-floating-promises` rule (an un-awaited,
 uncaught promise in an Express route handler or the subscription executor's
 background loop is a real bug: a dropped request or a silently-missed
 charge). CI runs it as its own step, right after installing dependencies. The
-build runs `prisma generate` followed by the TypeScript compiler. CI supplies
-`DATABASE_URL=postgresql://postgres:postgres@localhost:5432/supportme?schema=public`
-for this build step.
+build runs `prisma generate` followed by the TypeScript compiler.
 
 ## Contracts
 
-Run contract unit tests from the repository root:
+The workspace uses the 1.92.0 toolchain from
+[`rust-toolchain.toml`](rust-toolchain.toml). Run contract unit tests from the
+repository root (CI uses `--locked`):
 
 ```sh
-cargo test --workspace
-```
-
-To also verify the release WASM build performed by CI, install the target if it
-is not already available and run:
-
-```sh
-rustup target add wasm32v1-none
-cargo build --workspace --target wasm32v1-none --release
+cargo test --workspace --locked
 ```
 
 Check formatting and lint with Clippy, both of which CI runs as their own
@@ -99,7 +117,7 @@ toolchain):
 
 ```sh
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --workspace --all-targets --locked -- -D warnings
 ```
 
 `cargo fmt --all` (without `--check`) applies the formatting a failing check
@@ -107,6 +125,42 @@ expects. A Clippy warning fails the build (`-D warnings`); fix it, or if it's
 a deliberate false positive, suppress it with a scoped `#[allow(clippy::...)]`
 directly above the specific line along with a one-line reason comment, not a
 blanket module- or crate-level allow.
+
+### Contract build and WASM size budget
+
+CI builds the deployable artifacts with the Stellar CLI's optimized build and
+then enforces a 65,536-byte limit on each WASM file:
+
+```sh
+rustup target add wasm32v1-none
+cargo install --locked stellar-cli --version 25.2.0   # skip if already installed
+stellar contract build --optimize --locked
+
+MAX_SIZE=65536
+REGISTRY_SIZE=$(wc -c < target/wasm32v1-none/release/creator_registry.wasm | tr -d ' ')
+DONATION_SIZE=$(wc -c < target/wasm32v1-none/release/donation.wasm | tr -d ' ')
+echo "creator_registry.wasm: $REGISTRY_SIZE bytes (limit: $MAX_SIZE bytes)"
+echo "donation.wasm: $DONATION_SIZE bytes (limit: $MAX_SIZE bytes)"
+if [ "$REGISTRY_SIZE" -gt "$MAX_SIZE" ] || [ "$DONATION_SIZE" -gt "$MAX_SIZE" ]; then
+  echo "Error: Contract WASM artifact exceeds size budget of $MAX_SIZE bytes!"
+  exit 1
+fi
+```
+
+Do not use `cargo build --workspace --target wasm32v1-none --release` as the
+release check: the raw build is larger than the size budget. The optimized
+`stellar contract build` output above is the artifact CI validates.
+
+### Security advisory scan
+
+CI installs and runs `cargo-audit` on the current stable toolchain, not on
+the project's 1.92.0 pin:
+
+```sh
+rustup toolchain install stable --profile minimal
+cargo +stable install cargo-audit --locked
+cargo +stable audit
+```
 
 The Cargo workspace includes the donation and creator-registry contracts, as
 well as shared contract code.
@@ -125,7 +179,7 @@ on-chain lifecycle against a live Soroban RPC on Stellar Testnet:
 
 Prerequisites:
 
-- Contracts compiled to WASM: `cargo build --workspace --target wasm32v1-none --release`
+- Contracts compiled to optimized WASM: `stellar contract build --optimize --locked`
 - Stellar CLI installed: `stellar --version`
 - Backend dependencies installed: `cd backend && npm ci`
 
@@ -149,26 +203,41 @@ runs nightly and on manual `workflow_dispatch`. It includes automatic retries to
 
 ## What CI Runs
 
-For every pull request targeting `main`, the workflow runs:
+For every push to `main` and every pull request, the workflow runs the jobs
+below. See the [README CI/CD section](README.md#cicd) for a summary. These
+local commands mirror each job:
 
-- **Contracts:** `cargo fmt --all -- --check`, `cargo test --workspace`,
-  `cargo clippy --workspace --all-targets -- -D warnings`, and a release
-  build for `wasm32v1-none`.
-- **Backend:** `npm ci`, `npm run lint`, `npm run build`, and `npm test` in
-  `backend/`.
-- **Frontend:** `npm ci`, `npx tsc --noEmit`, `npm run lint`, `npm test`, and
-  `npm run build` in `frontend/`.
-- **Frontend E2E:** install Chromium and run `npm run test:e2e` in
-  `frontend/`.
-- **Dependency Review:** on pull requests only, flags any dependency change
-  that introduces a new high-severity (or above) vulnerability, via GitHub's
-  [Dependency Review
-  Action](https://github.com/actions/dependency-review-action). This is
-  diff-based: it does not fail on vulnerabilities that already exist on
-  `main` in either `frontend/` or `backend/`'s current dependency tree (see
-  `npm audit` below).
-- **Type drift:** if `contracts/common/src/lib.rs` changes, require a changed
-  frontend TypeScript file in the same pull request.
+| CI job | What it checks | Local command |
+| --- | --- | --- |
+| `env-example-drift` | `frontend/.env.example` and `backend/.env.example` share the same contract IDs | `node scripts/check-env-example-drift.js` |
+| `docs-index` | Every Markdown file under `docs/` is linked from `docs/README.md` | `node scripts/check-docs-index.js` |
+| `contracts` | Formatting, locked unit tests, locked Clippy, optimized WASM build, 65,536-byte size budget and `cargo audit` | Commands in [Contracts](#contracts) |
+| `backend` | Lint, build, migrations, migration/schema drift, seed twice, Jest tests and Postgres integration tests | Commands in [Backend](#backend) |
+| `frontend` | Type check, translation parity, lint, Vitest tests and production build | Commands in [Frontend](#frontend) |
+| `e2e` | Playwright Chromium suite against the Next.js app | `npx playwright install --with-deps chromium && npm run test:e2e` in `frontend/` |
+| `dependency-review` | Pull requests only: flags new high-severity (or above) vulnerable dependency changes | GitHub's [Dependency Review Action](https://github.com/actions/dependency-review-action) — no local equivalent |
+| `type-drift` | Contract event structs in Rust match `docs/architecture/contract-events.md` | `node scripts/check-contract-event-drift.js` |
+| `test-all` | Aggregate gate: passes when every job above succeeded or was skipped | No local command |
+
+Notes:
+
+- **Dependency Review** is diff-based: it does not fail on vulnerabilities
+  that already exist on `main` in either `frontend/` or `backend/`'s current
+  dependency tree (see `npm audit` below).
+- **Type drift** runs `scripts/check-contract-event-drift.js`, which parses
+  the real `#[contractevent]` structs in `contracts/donation/src/lib.rs` and
+  `contracts/creator-registry/src/lib.rs` and compares their field names with
+  the Rust code blocks in `docs/architecture/contract-events.md`. It replaces
+  the old heuristic that only checked whether a frontend TypeScript file
+  changed alongside `contracts/common/src/lib.rs`.
+- **Contracts** installs the exact 1.92.0 toolchain from
+  [`rust-toolchain.toml`](rust-toolchain.toml); see
+  [Contract build and WASM size budget](#contract-build-and-wasm-size-budget)
+  for the optimized build and size gate.
+- **Backend** uses a live `postgres:16` service container for migrations,
+  drift, seeding and integration tests; see [Backend](#backend).
+- **Frontend** installs npm 11 before `npm ci` and runs `npm run check:i18n`
+  before linting, testing and building.
 
 Dependabot (see [`.github/dependabot.yml`](.github/dependabot.yml)) opens
 weekly update pull requests for `frontend/`, `backend/`, the contracts Cargo

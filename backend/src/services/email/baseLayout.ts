@@ -1,3 +1,5 @@
+import { config } from "../../config";
+
 export interface BaseLayoutOptions {
   title: string;
   preheader?: string;
@@ -20,7 +22,9 @@ export function escapeHtml(value: string): string {
     .replace(/'/g, "&#39;");
 }
 
-const DEFAULT_APP_URL = (process.env.APP_URL || "https://supportme.app").replace(/\/$/, "");
+export function getAppUrl(): string {
+  return (config.appUrl || "https://supportme.app").replace(/\/$/, "");
+}
 
 /**
  * Shared base email layout providing consistent SupportMe branding, responsive
@@ -28,6 +32,7 @@ const DEFAULT_APP_URL = (process.env.APP_URL || "https://supportme.app").replace
  * legal links and notification preferences.
  */
 export function renderBaseLayout(opts: BaseLayoutOptions): string {
+  const appUrl = escapeHtml(getAppUrl());
   const preheaderHtml = opts.preheader
     ? `<span style="display:none!important;visibility:hidden;mso-hide:all;font-size:1px;line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;">${escapeHtml(
         opts.preheader
@@ -78,7 +83,7 @@ export function renderBaseLayout(opts: BaseLayoutOptions): string {
           <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
             <tr>
               <td>
-                <a href="${DEFAULT_APP_URL}" style="text-decoration:none;display:inline-flex;align-items:center;">
+                <a href="${appUrl}" style="text-decoration:none;display:inline-flex;align-items:center;">
                   <span style="font-size:18px;font-weight:800;letter-spacing:-0.03em;color:#1c1917;">Support<span style="color:#84cc16;">Me</span></span>
                 </a>
               </td>
@@ -103,9 +108,9 @@ export function renderBaseLayout(opts: BaseLayoutOptions): string {
           ${footerNoticeHtml}
           <p style="margin:0;line-height:1.6;">
             ${unsubscribeHtml}
-            <a href="${DEFAULT_APP_URL}/privacy" style="color:#78716c;text-decoration:underline;">Privacy Policy</a> &middot;
-            <a href="${DEFAULT_APP_URL}/terms" style="color:#78716c;text-decoration:underline;">Terms of Service</a> &middot;
-            <a href="${DEFAULT_APP_URL}" style="color:#78716c;text-decoration:underline;">SupportMe Platform</a>
+            <a href="${appUrl}/privacy" style="color:#78716c;text-decoration:underline;">Privacy Policy</a> &middot;
+            <a href="${appUrl}/terms" style="color:#78716c;text-decoration:underline;">Terms of Service</a> &middot;
+            <a href="${appUrl}" style="color:#78716c;text-decoration:underline;">SupportMe Platform</a>
           </p>
           <p style="margin:12px 0 0;font-size:11px;color:#a8a29e;">
             &copy; ${new Date().getFullYear()} SupportMe. All rights reserved.

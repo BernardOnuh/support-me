@@ -10,7 +10,9 @@ after a change.
 | Variable | Required? | Default / behavior |
 | --- | --- | --- |
 | `DATABASE_URL` | Required for a working backend; production startup validates it. | None in code. `.env.example` shows a local PostgreSQL URL; use the URL for the environment's database. |
-| `JWT_SECRET` | Required outside tests. | None. The server refuses to start without it; generate a private value, for example with `openssl rand -hex 32`. Tests generate an ephemeral process-local secret if unset. |
+| `TEST_DATABASE_URL` | Optional; recommended for `npm run test:integration`. | Unset falls back to `DATABASE_URL`. Preferred by `backend/test-integration.mjs` so integration tests do not issue `CREATE DATABASE`/`DROP DATABASE` against a shared `DATABASE_URL` in `.env`. Must point to a local/test host (`localhost`, `127.0.0.1`, `::1`, or `*.test`) unless `INTEGRATION_ALLOW_REMOTE=true` is set. |
+| `INTEGRATION_ALLOW_REMOTE` | Optional. | Unset refuses to run `npm run test:integration` against non-local database hosts. Set to `true` only to explicitly allow temporary database creation/teardown on a remote test Postgres server (never allowed when `NODE_ENV=production`). |
+| `JWT_SECRET` | Required outside tests. | None. Production startup requires at least 32 characters after trimming and rejects the `.env.example` placeholder. Development warns for those values and still requires a nonblank secret. Generate a private value with `openssl rand -hex 32`. Tests generate an ephemeral process-local secret if unset. |
 | `NODE_ENV` | Optional. Set explicitly in deployed environments. | Unset is treated as non-production by environment checks; `production` enables strict startup validation, and `test` enables test-only behavior. |
 | `PORT` | Optional. | `4000`. |
 
@@ -94,7 +96,8 @@ as well if the listener needs a non-default endpoint.
 | `SUBSCRIPTION_EXECUTOR_EXPECTED_INTERVAL_MS` | Optional. | Three times the polling interval, or `180000` ms with the default poll interval. Used by executor health reporting. |
 | `SUBSCRIPTION_EXECUTOR_CLAIM_TTL_MS` | Optional. | `300000` ms. How long one backend instance's claim on a due subscription is held before another instance may take it over. This recovers charges abandoned by a crashed instance (#394); keep it comfortably above the longest possible charge attempt. |
 | `FRIENDBOT_URL` | Optional. | `https://friendbot.stellar.org`. Endpoint used to auto-fund a missing executor account on testnet/futurenet; never called on mainnet. |
-| `EXECUTOR_LOW_BALANCE_XLM` | Optional. | `0.5`. XLM balance below which `/health/executor` reports `lowBalance: true`. |
+| `EXECUTOR_LOW_BALANCE_XLM` | Optional. | `0.5`. XLM balance below which `/health/executor` reports `lowBalance: true` and degrades executor health. |
+| `SUBSCRIPTION_EXECUTOR_BALANCE_REFRESH_INTERVAL_MS` | Optional. | `600000` ms (10 minutes). How often the running executor refreshes its XLM balance for `/health/executor` (`balanceXlm`, `balanceCheckedAt`, `lowBalance`) (#670). |
 | `GOAL_RESET_CHECK_INTERVAL_MS` | Optional. | `3600000` ms (one hour). |
 
 ## Admin access

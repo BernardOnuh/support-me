@@ -1,0 +1,17 @@
+{
+  "extends": "../backend/tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "rootDir": "..",
+    "baseUrl": ".",
+    // runner.ts has no node_modules of its own. @stellar/stellar-sdk is a
+    // backend dependency, installed by the backend CI job before this
+    // config is checked, so point the import at that copy.
+    "paths": {
+      "@stellar/stellar-sdk": [
+        "../backend/node_modules/@stellar/stellar-sdk"
+      ]
+    }
+  },
+  "include": ["."]
+}

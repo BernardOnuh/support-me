@@ -9,6 +9,7 @@ NETWORK="${NETWORK:-testnet}"
 RPC_URL="${SOROBAN_RPC_URL:-https://soroban-testnet.stellar.org}"
 NETWORK_PASSPHRASE="${STELLAR_NETWORK_PASSPHRASE:-Test SDF Network ; September 2015}"
 ADMIN_KEY="${ADMIN_KEY:-admin}"
+TIMELOCK_DELAY="${TIMELOCK_DELAY:-0}"
 DEPLOYMENTS_FILE="deployments/testnet.json"
 
 FRESH_KEYS=false
@@ -40,6 +41,7 @@ EXECUTOR_ADDRESS=$(stellar keys address "$EXECUTOR_KEY" 2>/dev/null || echo "")
 
 echo "Admin address: ${ADMIN_ADDRESS:-<not-set>}"
 echo "Executor address: ${EXECUTOR_ADDRESS:-<not-set>}"
+echo "Timelock delay: ${TIMELOCK_DELAY}s"
 
 echo "Step 1: Building Wasm artifacts..."
 # The optimized build is what must be deployed: the raw cargo output exceeds
@@ -65,7 +67,7 @@ echo "Pre-computed Creator Registry ID: $REGISTRY_ID"
 DONATION_DEPLOY=$(stellar contract deploy \
   --wasm "$DONATION_WASM" \
   --source-account "$ADMIN_KEY" --network "$NETWORK" -- \
-  --admins "[\"$ADMIN_ADDRESS\"]" --threshold 1 --timelock_delay 0 \
+  --admins "[\"$ADMIN_ADDRESS\"]" --threshold 1 --timelock_delay "$TIMELOCK_DELAY" \
   --registry "$REGISTRY_ID")
 DONATION_ID=$(echo "$DONATION_DEPLOY" | tail -n 1 | tr -d '\r')
 echo "Deployed Donation Contract ID: $DONATION_ID"
@@ -75,7 +77,7 @@ REGISTRY_DEPLOY=$(stellar contract deploy \
   --wasm "$REGISTRY_WASM" \
   --salt "$SALT" \
   --source-account "$ADMIN_KEY" --network "$NETWORK" -- \
-  --admins "[\"$ADMIN_ADDRESS\"]" --threshold 1 --timelock_delay 0 \
+  --admins "[\"$ADMIN_ADDRESS\"]" --threshold 1 --timelock_delay "$TIMELOCK_DELAY" \
   --donation_contract "$DONATION_ID")
 ACTUAL_REGISTRY_ID=$(echo "$REGISTRY_DEPLOY" | tail -n 1 | tr -d '\r')
 echo "Deployed Creator Registry ID: $ACTUAL_REGISTRY_ID"

@@ -54,6 +54,16 @@ pub const SECONDS_PER_LEDGER: u64 = 5;
 /// contested proposal can never be executed months after it was created.
 pub const ADMIN_PROPOSAL_TTL_SECONDS: u64 = 7 * 86_400;
 
+/// Maximum configurable timelock delay, in seconds.
+///
+/// A proposal's ETA is `created_at + timelock_delay` while it expires at
+/// `created_at + ADMIN_PROPOSAL_TTL_SECONDS`. A delay longer than the proposal
+/// lifetime would put every proposal's ETA after its expiry, making the
+/// proposal pipeline permanently unusable (including proposals to shorten the
+/// delay again). The interval is inclusive because execution succeeds when
+/// the ledger timestamp equals `expires_at`.
+pub const MAX_TIMELOCK_DELAY_SECONDS: u64 = ADMIN_PROPOSAL_TTL_SECONDS;
+
 /// Extends the TTL of one persistent entry to [`PERSISTENT_BUMP_AMOUNT`] when it
 /// has fallen below [`PERSISTENT_LIFETIME_THRESHOLD`]. The key must exist:
 /// the host rejects extending an absent entry.
@@ -210,6 +220,15 @@ pub enum AdminAction {
     /// Sets the maximum donation guardrail, in the token's smallest unit
     /// (#284). Zero disables the ceiling.
     SetMaxDonation(i128),
+    /// Repoints the donation contract to a new creator registry.
+    /// Appended to preserve existing AdminAction variant discriminants.
+    SetRegistry(Address),
+    /// Releases the expected username held by a creator in the registry.
+    RevokeUsername(Address, String),
+    /// Changes the timelock delay (in seconds) applied to future admin
+    /// proposals. Validated against `ADMIN_PROPOSAL_TTL_SECONDS` so a proposal
+    /// can still be executed before it expires.
+    SetTimelockDelay(u64),
 }
 
 /// Proposal for sensitive multi-signature administrative changes.

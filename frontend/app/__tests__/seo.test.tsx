@@ -47,6 +47,18 @@ describe('SEO & Robots Directives', () => {
     });
   });
 
+  it('does not repeat the brand in child titles (#699)', () => {
+    const template = (rootMeta.title as { template: string }).template;
+    const resolve = (t: unknown) => template.replace('%s', t as string);
+    [dashboardMeta, settingsMeta, adminMeta, activityMeta, appMeta, authMeta, receiptMeta].forEach(
+      (meta) => {
+        const resolved = resolve(meta.title);
+        expect(resolved.match(/SupportMe/g)).toHaveLength(1);
+        expect(resolved.endsWith(' | SupportMe')).toBe(true);
+      }
+    );
+  });
+
   it('allows index and follow on root layout', () => {
     expect(rootMeta.robots).toEqual({
       index: true,
@@ -122,6 +134,12 @@ describe('Creator profile metadata (#459)', () => {
     const script = container.querySelector('script[type="application/ld+json"]');
     return script ? JSON.parse(script.innerHTML) : null;
   };
+
+  it('fallback titles do not include the brand (#699)', async () => {
+    vi.mocked(fetchCreatorSummary).mockResolvedValue({ status: 'not-found', creator: null } as never);
+    const meta = await generateMetadata({ params: Promise.resolve({ username: 'nobody' }) });
+    expect(meta.title).toBe('Creator not found');
+  });
 
   it('canonicalises to the stored username casing', async () => {
     const meta = await generateMetadata({ params: Promise.resolve({ username: 'alice' }) });

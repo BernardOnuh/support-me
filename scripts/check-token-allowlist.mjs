@@ -1,13 +1,32 @@
 #!/usr/bin/env node
 
 /**
- * Validates that all tokens defined in frontend/lib/assets.js have their
+ * Validates that all tokens defined in frontend/lib/assets.ts have their
  * Stellar Asset Contract (SAC) IDs allowlisted in the donation contract.
  */
 
 import fs from 'fs';
 import path from 'path';
-import * as StellarSdk from '@stellar/stellar-sdk';
+import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
+
+// @stellar/stellar-sdk is installed in the sibling frontend/ workspace, not in
+// scripts/ (which has no node_modules of its own). Resolve its path from there,
+// then dynamic-import it — which works whether the SDK ships as ESM or CJS.
+const require = createRequire(new URL('../frontend/package.json', import.meta.url));
+let StellarSdk;
+try {
+  StellarSdk = await import(pathToFileURL(require.resolve('@stellar/stellar-sdk')).href);
+} catch (err) {
+  if (err?.code === 'MODULE_NOT_FOUND' || err?.code === 'ERR_MODULE_NOT_FOUND') {
+    console.error(
+      'Error: @stellar/stellar-sdk could not be resolved from frontend/node_modules.\n' +
+      'Install frontend dependencies first: cd frontend && npm ci'
+    );
+    process.exit(1);
+  }
+  throw err;
+}
 
 const RPC_URL = process.env.SOROBAN_RPC_URL || 'https://soroban-testnet.stellar.org';
 const NETWORK_PASSPHRASE = StellarSdk.Networks.TESTNET;
@@ -33,7 +52,7 @@ if (!donationContractId) {
 
 console.log(`Checking token allowlist on donation contract: ${donationContractId}`);
 
-// Build asset list matching frontend/lib/assets.js
+// Build asset list matching frontend/lib/assets.ts
 const USDC_ISSUER = process.env.NEXT_PUBLIC_USDC_ISSUER || 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA';
 const USDT_ISSUER = process.env.NEXT_PUBLIC_USDT_ISSUER;
 

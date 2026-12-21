@@ -27,7 +27,10 @@ key.)
 
 - Docker with Compose
 - [Stellar CLI](https://github.com/stellar/stellar-cli) (`stellar`) — key gen + funding
-- Node.js — runs `issue-usdc.mjs` (uses `@stellar/stellar-sdk`, already a repo dep)
+- Node.js — runs `issue-usdc.mjs`, which loads `@stellar/stellar-sdk` from `frontend/`
+- Frontend dependencies installed — run `npm install` in `frontend/` before
+  `./setup.sh`. `anchor/` has no `node_modules` of its own, so without this
+  step `issue-usdc.mjs` cannot find `@stellar/stellar-sdk`.
 
 ## Run
 
@@ -78,7 +81,7 @@ The frontend discovers the USDC issuer from this anchor's TOML
 
 | Where | What | Notes |
 |-------|------|-------|
-| Tools | Docker + Compose, `stellar` CLI, Node.js | checked by `setup.sh`, which exits with an install hint if one is missing |
+| Tools | Docker + Compose, `stellar` CLI, Node.js, frontend dependencies (`npm install` in `frontend/`) | checked by `setup.sh`, which exits with an install hint if one is missing |
 | Keys | `ap-sep10-account`, `ap-distribution-account`, `ap-usdc-issuer` | created and funded on testnet by `setup.sh` in your Stellar CLI keystore; re-runs reuse them |
 | Frontend | `NEXT_PUBLIC_ANCHOR_HOME_DOMAIN=localhost:8080` | which anchor the frontend talks to |
 | Frontend | `NEXT_PUBLIC_ANCHOR_ASSET_CODE=USDC` | asset the anchor serves |

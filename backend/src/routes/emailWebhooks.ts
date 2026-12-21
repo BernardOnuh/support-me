@@ -34,7 +34,7 @@ interface ResendWebhookPayload {
     email_id?: string;
     to?: string[];
     subject?: string;
-    bounce?: { message?: string };
+    bounce?: { message?: string; type?: string; subType?: string };
   };
 }
 
@@ -111,6 +111,13 @@ router.post(
       return res.status(200).json({ received: true });
     }
 
+    const bounceType =
+      type === "BOUNCED"
+        ? data.bounce?.type?.trim().toLowerCase() === "transient"
+          ? "Transient"
+          : "Permanent"
+        : null;
+
     // Idempotency (#498): Resend retries a delivery with the same svix-id, and
     // one delivery can fan out to several rows, so the unique key is
     // per-recipient. A retry skips rows that already exist and still records
@@ -125,6 +132,7 @@ router.post(
             providerMessageId: data.email_id,
             svixId: `${svixId}:${recipient}`,
             errorDetail: data.bounce?.message,
+            ...(bounceType !== null ? { bounceType } : {}),
           },
         });
       } catch (err) {

@@ -90,7 +90,23 @@ function sameFields(a, b) {
   return sortedA.every((field, i) => field === sortedB[i]);
 }
 
+function assertRepointEventIdentities() {
+  const expectations = [
+    { source: "contracts/donation/src/lib.rs", structName: "RegistryChangedEvent", topic: "registry_chg" },
+    { source: "contracts/creator-registry/src/lib.rs", structName: "DonationContractChangedEvent", topic: "donation_chg" },
+  ];
+
+  for (const expected of expectations) {
+    const source = fs.readFileSync(path.join(REPO_ROOT, expected.source), "utf8");
+    if (!source.includes(`#[contractevent(topics = ["${expected.topic}"])]`) ||
+        !source.includes(`pub struct ${expected.structName} {`)) {
+      throw new Error(`${expected.source}: expected ${expected.structName} to emit "${expected.topic}".`);
+    }
+  }
+}
+
 function main() {
+  assertRepointEventIdentities();
   const failures = [];
 
   const contractEvents = new Map();

@@ -30,6 +30,7 @@ export default defineConfig({
     {
       command: 'node e2e/fixtures/creator-api.mjs',
       url: 'http://127.0.0.1:4400',
+      reuseExistingServer: !process.env.CI,
     },
     {
       command: 'npx next dev -p 3000',
@@ -39,6 +40,7 @@ export default defineConfig({
         NEXT_PUBLIC_API_URL: 'http://127.0.0.1:4400',
       },
       timeout: 120 * 1000,
+      reuseExistingServer: !process.env.CI,
     },
   ],
 });

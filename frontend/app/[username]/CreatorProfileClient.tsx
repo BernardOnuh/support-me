@@ -5,6 +5,7 @@ import Image from 'next/image';
 import * as StellarSdk from '@stellar/stellar-sdk';
 import { NextIntlClientProvider, useTranslations } from 'next-intl';
 import { notify } from '@/lib/notify';
+import { SITE_URL } from '@/lib/site';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { PartyIcon, TwitterIcon, LinkIcon } from '@hugeicons/core-free-icons';
 import { connectWallet, addTrustline, isWalletOnTestnet } from '@/lib/wallet';
@@ -36,6 +37,7 @@ import { LanguageSwitcher } from '@/components/LanguageSwitcher';
 import { getMessages, useDocumentLang, useLocalePreference, type Locale } from '@/lib/i18n';
 import { THEME_LAYOUTS, themeStyle, type ProfileTheme } from '@/lib/theme';
 import { profileUrl as buildProfileUrl } from '@/lib/siteUrl';
+import { THEME_LAYOUTS, normalizeTheme, themeStyle, type ProfileTheme } from '@/lib/theme';
 
 
 
@@ -717,6 +719,7 @@ function CreatorProfileView({ username, locale, onLocaleChange }: CreatorProfile
 
   const displayName = creator.displayName || creator.username;
   const profileUrl = buildProfileUrl(creator.username);
+  const profileUrl = `${SITE_URL}/${creator.username}`;
 
   const handleCopyLink = async () => {
     try {
@@ -746,12 +749,14 @@ function CreatorProfileView({ username, locale, onLocaleChange }: CreatorProfile
     link.click();
   };
 
-  const layout = THEME_LAYOUTS[creator.theme?.layout ?? 'default'];
+  // The API is not trusted to send only values this client knows (#711).
+  const theme = normalizeTheme(creator.theme);
+  const layout = THEME_LAYOUTS[theme?.layout ?? 'default'];
 
   return (
     <div
       className={`min-h-screen bg-background px-4 ${layout.page}`}
-      style={creator.theme ? themeStyle(creator.theme) : undefined}
+      style={theme ? themeStyle(theme) : undefined}
     >
       <main id="main-content" className={`max-w-md mx-auto ${layout.column}`}>
         {/* Creator header */}
@@ -764,7 +769,6 @@ function CreatorProfileView({ username, locale, onLocaleChange }: CreatorProfile
                 width={96}
                 height={96}
                 className="w-full h-full object-cover"
-                unoptimized
               />
             ) : (
               <span className="text-3xl font-extrabold text-muted">

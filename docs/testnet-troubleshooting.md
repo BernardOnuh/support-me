@@ -7,12 +7,12 @@ to fix them.
 
 The error copy comes from these files:
 
-- [`frontend/lib/walletErrors.js`](../frontend/lib/walletErrors.js): wallet
+- [`frontend/lib/walletErrors.ts`](../frontend/lib/walletErrors.ts): wallet
   connection errors (the card rendered by
   [`components/WalletConnectError.tsx`](../frontend/components/WalletConnectError.tsx)).
 - [`frontend/lib/failures.ts`](../frontend/lib/failures.ts): donation and
   subscription failures (the error toast on a creator's profile page).
-- [`frontend/lib/anchor.js`](../frontend/lib/anchor.js): SEP-24 anchor
+- [`frontend/lib/anchor.ts`](../frontend/lib/anchor.ts): SEP-24 anchor
   (cash-out) errors. These are `AnchorError`s identified by a `step` rather
   than a title.
 
@@ -38,8 +38,8 @@ Most testnet failures come from a short list of causes. Check these first:
 
 1. **The wallet is on Testnet.** The app builds and signs every transaction
    with the testnet passphrase (`Networks.TESTNET` in
-   [`frontend/lib/wallet.js`](../frontend/lib/wallet.js) and
-   [`frontend/lib/contract.js`](../frontend/lib/contract.js)). A wallet set
+   [`frontend/lib/wallet.ts`](../frontend/lib/wallet.ts) and
+   [`frontend/lib/contract.ts`](../frontend/lib/contract.ts)). A wallet set
    to Mainnet ("Public") or Futurenet cannot sign these transactions. In
    Freighter, open **Settings → Network** and select **Testnet**.
 2. **The account is funded.** A new Stellar account does not exist on the
@@ -123,7 +123,7 @@ of the resync, for environments where the admin endpoint cannot be reached.
 ## Wallet connection errors
 
 These come from `categorizeWalletError()` in
-[`frontend/lib/walletErrors.js`](../frontend/lib/walletErrors.js). The
+[`frontend/lib/walletErrors.ts`](../frontend/lib/walletErrors.ts). The
 function matches the wallet's error message against patterns, so the category
 is a best guess based on what the wallet extension reports.
 
@@ -200,7 +200,7 @@ How to fix it:
 These come from `describeDonationFailure()` in
 [`frontend/lib/failures.ts`](../frontend/lib/failures.ts). It maps the typed
 `DonationError` thrown by
-[`frontend/lib/contract.js`](../frontend/lib/contract.js) (`wallet`,
+[`frontend/lib/contract.ts`](../frontend/lib/contract.ts) (`wallet`,
 `simulation` or `network`) to a title. The design matrix behind this copy is in
 [design/donation-subscription-failure-states.md](design/donation-subscription-failure-states.md).
 
@@ -427,7 +427,7 @@ which contract address raised the error before you act on it.
 
 ## Cash-out (SEP-24 anchor) errors
 
-[`frontend/lib/anchor.js`](../frontend/lib/anchor.js) implements SEP-10
+[`frontend/lib/anchor.ts`](../frontend/lib/anchor.ts) implements SEP-10
 authentication and the SEP-24 interactive deposit and withdraw flows. By
 default it uses the SDF reference anchor (`testanchor.stellar.org`, asset
 `SRT`). Set `NEXT_PUBLIC_ANCHOR_HOME_DOMAIN` and
@@ -628,7 +628,7 @@ the account page before you retry.
 
 SEP-24 is an *interactive* protocol. The anchor, not SupportMe, collects KYC
 details, bank details and the amount on its own hosted page. `openInteractive()`
-in [`frontend/lib/anchor.js`](../frontend/lib/anchor.js) opens that page with
+in [`frontend/lib/anchor.ts`](../frontend/lib/anchor.ts) opens that page with
 `window.open(..., 'popup,width=450,height=750')`. The call must happen
 directly from your click, or the browser blocks it
 ([The anchor window was blocked](#the-anchor-window-was-blocked)). The app does

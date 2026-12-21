@@ -93,12 +93,12 @@ graph TB
     the donation flow, and the creator dashboard/settings.
   - Connects wallets (Freighter, xBull, Albedo, Rabet, Lobstr) via Stellar
     Wallets Kit, and calls the `donation` contract directly
-    (`lib/contract.js`: simulate → sign → submit → poll for confirmation).
+    (`lib/contract.ts`: simulate → sign → submit → poll for confirmation).
   - Supports multiple donation assets (XLM + USDC) via a client-side asset
-    registry (`lib/assets.js`) that resolves each asset's Stellar Asset
+    registry (`lib/assets.ts`) that resolves each asset's Stellar Asset
     Contract id for the `donation` contract's generic `token` parameter — no
     contract change required.
-  - Integrates a Stellar **anchor** for fiat cash-out (`lib/anchor.js`): the
+  - Integrates a Stellar **anchor** for fiat cash-out (`lib/anchor.ts`): the
     full SEP-24 interactive withdraw flow (SEP-10 auth → `/info` → interactive
     popup → status polling → on-chain payment to the anchor), wired into
     `/settings`. Defaults to the SDF reference anchor on testnet.
@@ -236,7 +236,7 @@ instance whose claim already expired cannot clear a newer owner's claim.
 
 ```mermaid
 flowchart TD
-  A[Creator on /settings] -->|Add Funds / Cash Out| B[lib/anchor.js]
+  A[Creator on /settings] -->|Add Funds / Cash Out| B[lib/anchor.ts]
   B -->|SEP-1: read stellar.toml| C[Anchor home domain]
   B -->|SEP-10: sign challenge| D[Wallet]
   B -->|POST deposit or withdraw /interactive| E[Anchor transfer server]
@@ -252,7 +252,7 @@ On testnet this points at the SDF reference anchor (`testanchor.stellar.org`,
 asset `SRT`) — no signup, cost, or partnership. The same code targets a real
 NGN anchor on mainnet by changing `NEXT_PUBLIC_ANCHOR_*` env vars.
 
-Both SEP-24 legs are implemented in `lib/anchor.js`: **withdraw** (`runWithdraw`,
+Both SEP-24 legs are implemented in `lib/anchor.ts`: **withdraw** (`runWithdraw`,
 signs an on-chain payment to the anchor) and **deposit** (`runDeposit`, adds a
 trustline when the anchor parks at `pending_trust`, then lets the anchor credit
 the asset). Path-payment auto-settlement (tip in one asset → payout in another)

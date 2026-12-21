@@ -198,4 +198,31 @@ describe("executorHealth", () => {
     expect(health.status).toBe("disabled");
     expect(health.enabled).toBe(false);
   });
+
+  it("records balanceCheckedAt when balance is updated and clears it on reset (#670)", () => {
+    expect(executorHealth.getHealth().balanceCheckedAt).toBeNull();
+
+    const checkedAt = Date.parse("2026-06-01T12:00:00.000Z");
+    executorHealth.setBalance("25.0000000", checkedAt);
+
+    const health = executorHealth.getHealth();
+    expect(health.balanceXlm).toBe("25.0000000");
+    expect(health.balanceCheckedAt).toBe("2026-06-01T12:00:00.000Z");
+    expect(health.lowBalance).toBe(false);
+
+    executorHealth.reset();
+    expect(executorHealth.getHealth().balanceCheckedAt).toBeNull();
+  });
+
+  it("reports degraded when an enabled executor drops below the low-balance threshold (#670)", () => {
+    executorHealth.markEnabled(60_000);
+    executorHealth.runStarted();
+    executorHealth.runFinished(true);
+    executorHealth.setBalance("0.1000000", Date.parse("2026-06-01T12:00:00.000Z"));
+
+    const health = executorHealth.getHealth();
+    expect(health.lowBalance).toBe(true);
+    expect(health.status).toBe("degraded");
+    expect(health.balanceCheckedAt).toBe("2026-06-01T12:00:00.000Z");
+  });
 });

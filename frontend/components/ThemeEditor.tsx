@@ -64,9 +64,10 @@ export function ThemeEditor({
     try {
       const res = await fetch(`${API_URL}/api/creators/${encodeURIComponent(username)}/theme`, {
         method: 'PATCH',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         // The default look is stored as null, so it keeps following the
         // visitor's light/dark mode instead of pinning the light palette.

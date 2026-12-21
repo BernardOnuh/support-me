@@ -62,4 +62,52 @@ describe('totalEarningsUsd', () => {
   it('is zero with no donations', () => {
     expect(totalEarningsUsd([], null)).toBe(0);
   });
+
+  describe('large values and layout (#722)', () => {
+    const big: CreatorStats = {
+      donationCount: 12_345,
+      uniqueSupporters: 678,
+      currencies: [
+        { currency: 'USDC', total: 1234567.89, donationCount: 1, uniqueSupporters: 1, average: 1234567.89, largest: 1234567.89 },
+        { currency: 'XLM', total: 9876543.21, donationCount: 1, uniqueSupporters: 1, average: 9876543.21, largest: 9876543.21 },
+        { currency: 'USDT', total: 7654321.5, donationCount: 1, uniqueSupporters: 1, average: 7654321.5, largest: 7654321.5 },
+      ],
+    };
+
+    it('renders seven-digit amounts in full, with exact values in a tooltip', () => {
+      render(<DashboardStats stats={big} prices={{ XLM: 0.1, USDC: 1, USDT: 1 }} />);
+      const total = screen.getByTestId('stat-total-earnings');
+
+      expect(total).toHaveTextContent('1,234,567.89 USDC');
+      expect(total).toHaveTextContent('9,876,543.21 XLM');
+      expect(total).toHaveTextContent('7,654,321.5 USDT');
+      expect(total.querySelector('[title="1,234,567.89 USDC"]')).not.toBeNull();
+    });
+
+    it('lets long values shrink and wrap instead of overflowing their card', () => {
+      render(<DashboardStats stats={big} prices={{ XLM: 0.1, USDC: 1, USDT: 1 }} />);
+
+      for (const id of ['stat-total-earnings', 'stat-donation-count', 'stat-unique-supporters', 'stat-average-tip', 'stat-largest-tip']) {
+        expect(screen.getByTestId(id)).toHaveClass('min-w-0');
+      }
+      const amount = screen.getByTestId('stat-largest-tip').querySelector('p[title]')!;
+      expect(amount).toHaveClass('break-words', 'min-w-0');
+    });
+
+    it('lays the five cards out without an orphan at sm and lg', () => {
+      render(<DashboardStats stats={big} prices={null} />);
+      const grid = screen.getByLabelText('Dashboard metrics');
+      expect(grid).toHaveClass('grid-cols-1', 'sm:grid-cols-2', 'lg:grid-cols-6');
+
+      // sm (2 columns): the total card takes a full row, the other four pair up.
+      expect(screen.getByTestId('stat-total-earnings')).toHaveClass('sm:col-span-2');
+      // lg (6 columns): 2+2+2 on the first row, 3+3 on the second.
+      const spans = ['stat-total-earnings', 'stat-donation-count', 'stat-unique-supporters'].map((id) =>
+        screen.getByTestId(id).className.includes('lg:col-span-2'),
+      );
+      expect(spans).toEqual([true, true, true]);
+      expect(screen.getByTestId('stat-average-tip')).toHaveClass('lg:col-span-3');
+      expect(screen.getByTestId('stat-largest-tip')).toHaveClass('lg:col-span-3');
+    });
+  });
 });

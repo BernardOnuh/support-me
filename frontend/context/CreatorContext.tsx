@@ -1,6 +1,6 @@
 'use client';
 
-import { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react';
+import { createContext, useContext, useState, useEffect, useCallback, useMemo, ReactNode } from 'react';
 import { useAuth } from '@/context/AuthContext';
 import { API_URL } from '@/lib/api';
 import type { ProfileTheme } from '@/lib/theme';
@@ -87,8 +87,13 @@ export function CreatorProvider({ children }: { children: ReactNode }) {
     setFetchKey((k) => k + 1);
   }, []);
 
+  const value = useMemo(
+    () => ({ creator, loading, error, invalidate }),
+    [creator, loading, error, invalidate],
+  );
+
   return (
-    <CreatorContext.Provider value={{ creator, loading, error, invalidate }}>
+    <CreatorContext.Provider value={value}>
       {children}
     </CreatorContext.Provider>
   );

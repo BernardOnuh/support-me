@@ -17,6 +17,9 @@ export interface AuthRequest extends Request {
     // non-wallet user can never equal a real wallet address, so they're
     // correctly denied rather than needing every call site updated.
     walletAddress: string | null;
+    // JWT issued-at Unix timestamp (seconds), used by sensitive actions such
+    // as irreversible account deletion to enforce recent authentication (#675).
+    iat?: number;
   };
 }
 
@@ -30,6 +33,10 @@ const deletedAtCache = new TtlCache<Date | null>(30_000);
 
 export function clearDeletedAtCache(): void {
   deletedAtCache.clear();
+}
+
+export function forgetUser(userId: number): void {
+  deletedAtCache.delete(String(userId));
 }
 
 export async function isUserDeleted(userId: number): Promise<boolean> {
