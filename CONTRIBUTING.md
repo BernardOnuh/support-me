@@ -65,6 +65,29 @@ If a wallet, donation or cash-out step fails on testnet, see
 [`docs/testnet-troubleshooting.md`](docs/testnet-troubleshooting.md). The full
 documentation index is in [`docs/README.md`](docs/README.md).
 
+### Contracts
+
+The Soroban contracts workspace (`contracts/`) is pinned to Rust `1.92.0` with
+the `wasm32v1-none` target, `rustfmt`, and `clippy` in
+[`rust-toolchain.toml`](rust-toolchain.toml). With `rustup` installed, running
+any `cargo` command in the repository installs and selects the pinned toolchain
+automatically.
+
+Install `stellar-cli` at the CI version (`25.2.0`) for optimized WASM builds:
+
+```bash
+cargo install --locked stellar-cli@25.2.0
+```
+
+Common contract commands from the repository root (see [`Makefile`](Makefile)):
+
+```bash
+make test                                  # cargo test --workspace
+make lint                                  # cargo clippy --workspace --all-targets -- -D warnings
+make format                                # cargo fmt --all
+stellar contract build --optimize --locked # optimized WASM build
+```
+
 ### Auth providers (optional)
 
 Wallet sign-in only needs `JWT_SECRET`. To exercise the Twitter/X OAuth and
@@ -86,6 +109,38 @@ Both methods are optional: the app runs without them, and the endpoints return
 `503` when a provider is unconfigured. See
 [`docs/authentication.md`](docs/authentication.md) for the full setup steps,
 required environment variables, and curl walkthroughs.
+
+## Before You Open a PR
+
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs all jobs on
+every pull request. Run the local equivalents below before pushing (see
+[`TESTING.md`](TESTING.md) for full details and environment setup):
+
+- **Repo drift & link checks** (from the repo root):
+  - `node scripts/check-env-example-drift.js` (`.env.example` contract ID parity)
+  - `node scripts/check-contract-event-drift.js` (contract event structs vs. `docs/architecture/contract-events.md`)
+  - `find README.md CONTRIBUTING.md TESTING.md docs -type f -name '*.md' -print0 | xargs -0 lychee --offline --no-progress` (markdown link check)
+- **Contracts** (from the repo root):
+  - `cargo fmt --all -- --check`
+  - `cargo test --workspace --locked`
+  - `cargo clippy --workspace --all-targets --locked -- -D warnings`
+  - `stellar contract build --optimize --locked` (verify `target/wasm32v1-none/release/creator_registry.wasm` and `donation.wasm` are each ≤ 65,536 bytes)
+  - `cargo +stable audit` (advisory scan; install once with `cargo +stable install cargo-audit --locked`)
+- **Backend** (from `backend/`):
+  - `npm run lint`
+  - `npm run build`
+  - `npx prisma migrate deploy` and `npx prisma migrate diff --from-migrations prisma/migrations --to-schema-datamodel prisma/schema.prisma --shadow-database-url <shadow-db-url> --exit-code`
+  - `NODE_ENV=test npx prisma db seed` (run twice to verify idempotency)
+  - `npm test`
+  - `npm run test:integration`
+- **Frontend** (from `frontend/`):
+  - `npx tsc --noEmit`
+  - `npm run check:i18n`
+  - `npm run lint`
+  - `npm test`
+  - `npm run build`
+- **Frontend E2E** (from `frontend/`):
+  - `npm run test:e2e`
 
 ## What We Want
 

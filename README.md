@@ -273,6 +273,11 @@ overview.
   npm 11's resolver).
 - PostgreSQL
 - A Stellar wallet browser extension (Freighter, xBull, Albedo, Rabet, or Lobstr)
+- Rust 1.92.0 with the `wasm32v1-none` target, `rustfmt`, and `clippy` (pinned
+  in [`rust-toolchain.toml`](rust-toolchain.toml); `rustup` installs it
+  automatically when working on `contracts/`)
+- Stellar CLI 25.2.0 (`stellar-cli`, required for the optimized contract WASM
+  build)
 
 ### Backend Setup
 
