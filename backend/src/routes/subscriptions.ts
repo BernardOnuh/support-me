@@ -19,9 +19,11 @@ router.get(
       throw new UnauthorizedError("User not authenticated");
     }
 
-    const { creatorUsername, supporterAddress } = req.query as {
+    const { creatorUsername, supporterAddress, page, limit } = req.query as unknown as {
       creatorUsername?: string;
       supporterAddress?: string;
+      page: number;
+      limit: number;
     };
 
     // Require explicit ownership: caller must be requesting their own subscriptions
@@ -42,18 +44,35 @@ router.get(
       targetSupporterAddress = req.user.walletAddress;
     }
 
-    const subscriptions = await prisma.subscription.findMany({
-      orderBy: { createdAt: "desc" },
-      where: {
-        ...(creatorUsername ? { creator: { username: creatorUsername } } : {}),
-        ...(targetSupporterAddress ? { supporterAddress: targetSupporterAddress } : {}),
-      },
-      include: {
-        creator: { select: { username: true, displayName: true, avatarUrl: true } },
+    const where = {
+      ...(creatorUsername ? { creator: { username: creatorUsername } } : {}),
+      ...(targetSupporterAddress ? { supporterAddress: targetSupporterAddress } : {}),
+    };
+
+    const [items, total] = await Promise.all([
+      prisma.subscription.findMany({
+        orderBy: { createdAt: "desc" },
+        where,
+        include: {
+          creator: { select: { username: true, displayName: true, avatarUrl: true } },
+        },
+        skip: (page - 1) * limit,
+        take: limit,
+      }),
+      prisma.subscription.count({ where }),
+    ]);
+
+    const totalPages = Math.ceil(total / limit);
+    return res.json({
+      items,
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages,
+        nextCursor: page < totalPages ? String(page + 1) : null,
       },
     });
-
-    return res.json(subscriptions);
   })
 );
 
