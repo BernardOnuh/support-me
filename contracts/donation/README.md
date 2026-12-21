@@ -213,6 +213,9 @@ Codes are only unique within one enum.
 | 31 | `AdminNotFound` |
 | 32 | `InvalidDonationLimits` |
 | 33 | `SelfDonation` |
+| 34 | `UnsupportedAction` |
+| 35 | `InvalidTimelockDelay` |
+| 36 | `TooManyAdmins` |
 
 Code 4 (`AlreadyInitialized`) is reserved (initialization happens only in `__constructor`). Code 9 is not used.
 
@@ -241,6 +244,8 @@ Code 4 (`AlreadyInitialized`) is reserved (initialization happens only in `__con
 | 20 | `InvalidUsernameChars` |
 | 21 | `UsernameTaken` |
 | 22 | `UnsupportedAction` |
+| 30 | `InvalidTimelockDelay` |
+| 31 | `TooManyAdmins` |
 
 ## Security Considerations
 

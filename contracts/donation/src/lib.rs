@@ -34,7 +34,7 @@
 use common::{
     extend_instance_ttl, extend_persistent_ttl, extend_proposal_ttl, extend_subscription_ttl,
     validate_admin_set, AdminAction, AdminProposal, CreatorProfile, DonationRecord, Subscription,
-    ADMIN_PROPOSAL_TTL_SECONDS, MAX_TIMELOCK_DELAY_SECONDS,
+    ADMIN_PROPOSAL_TTL_SECONDS, MAX_ADMINS, MAX_TIMELOCK_DELAY_SECONDS,
 };
 use soroban_sdk::{
     contract, contracterror, contractevent, contractimpl, symbol_short, token, Address, Env,
@@ -288,6 +288,8 @@ pub enum DonationError {
     /// `SetTimelockDelay` exceeds the proposal lifetime, which would make
     /// every proposal expire before its ETA.
     InvalidTimelockDelay = 35,
+    /// The admin set would exceed `MAX_ADMINS` (#654).
+    TooManyAdmins = 36,
 }
 
 #[contractevent(topics = ["sub_failed"])]
@@ -364,6 +366,9 @@ impl DonationContract {
         timelock_delay: u64,
         registry: Address,
     ) {
+        if admins.len() > MAX_ADMINS {
+            soroban_sdk::panic_with_error!(&env, DonationError::TooManyAdmins);
+        }
         validate_admin_set(&admins, threshold);
         if timelock_delay > MAX_TIMELOCK_DELAY_SECONDS {
             soroban_sdk::panic_with_error!(&env, DonationError::InvalidTimelockDelay);
@@ -756,6 +761,9 @@ impl DonationContract {
                 if Self::contains_address(&admins, &new_admin) {
                     soroban_sdk::panic_with_error!(&env, DonationError::AdminAlreadyExists);
                 }
+                if admins.len() >= MAX_ADMINS {
+                    soroban_sdk::panic_with_error!(&env, DonationError::TooManyAdmins);
+                }
                 admins.push_back(new_admin.clone());
                 env.storage().instance().set(&ADMINS_KEY, &admins);
                 // New membership epoch: votes from any earlier membership of
@@ -1040,6 +1048,9 @@ impl DonationContract {
             AdminAction::AddAdmin(new_admin) => {
                 if Self::contains_address(&admins, new_admin) {
                     soroban_sdk::panic_with_error!(env, DonationError::AdminAlreadyExists);
+                }
+                if admins.len() >= MAX_ADMINS {
+                    soroban_sdk::panic_with_error!(env, DonationError::TooManyAdmins);
                 }
             }
             AdminAction::RemoveAdmin(old_admin) => {
@@ -4949,6 +4960,100 @@ mod tests {
         assert_eq!(
             persistent_ttl(&env, &donation_client.address, &DONATION_COUNTER),
             PERSISTENT_BUMP_AMOUNT
+        );
+    }
+
+    // ---- #654: admin set cap ----
+
+    fn n_admins(env: &Env, n: u32) -> Vec<Address> {
+        let mut admins = Vec::new(env);
+        for _ in 0..n {
+            admins.push_back(Address::generate(env));
+        }
+        admins
+    }
+
+    #[test]
+    fn test_constructor_accepts_max_admins() {
+        let env = Env::default();
+        env.mock_all_auths_allowing_non_root_auth();
+        let admins = n_admins(&env, common::MAX_ADMINS);
+        let (client, _registry) = deploy_pair(&env, admins.clone(), 1, 0);
+        assert!(client.is_admin(&admins.get(common::MAX_ADMINS - 1).unwrap()));
+    }
+
+    #[test]
+    #[should_panic(expected = "Error(Contract, #36)")]
+    fn test_constructor_rejects_more_than_max_admins() {
+        let env = Env::default();
+        env.mock_all_auths_allowing_non_root_auth();
+        let admins = n_admins(&env, common::MAX_ADMINS + 1);
+        env.register(
+            DonationContract,
+            (admins, 1u32, 0u64, Address::generate(&env)),
+        );
+    }
+
+    #[test]
+    fn test_add_admin_at_cap_rejected_on_propose_and_execute() {
+        let env = Env::default();
+        env.mock_all_auths_allowing_non_root_auth();
+        let admins = n_admins(&env, common::MAX_ADMINS - 1);
+        let (client, _registry) = deploy_pair(&env, admins.clone(), 1, 0);
+        let proposer = admins.get(0).unwrap();
+
+        let a = Address::generate(&env);
+        let b = Address::generate(&env);
+        let pa = client.propose_admin_action(&proposer, &AdminAction::AddAdmin(a.clone()));
+        let pb = client.propose_admin_action(&proposer, &AdminAction::AddAdmin(b.clone()));
+        client.execute_admin_action(&proposer, &pa);
+        assert!(client.is_admin(&a));
+
+        assert_eq!(
+            client.try_execute_admin_action(&proposer, &pb),
+            Err(Ok(DonationError::TooManyAdmins.into()))
+        );
+        assert!(!client.is_admin(&b));
+        assert_eq!(
+            client.try_propose_admin_action(&proposer, &AdminAction::AddAdmin(b)),
+            Err(Ok(DonationError::TooManyAdmins.into()))
+        );
+    }
+
+    /// Worst-case governance call at the cap: every admin has approved, so
+    /// execution recounts `MAX_ADMINS` approvals (one persistent read each).
+    /// Ceilings are deliberately generous so only a real regression trips them.
+    #[test]
+    fn test_execute_at_max_admins_stays_within_budget() {
+        const CPU_CEILING: u64 = 2_500_000; // observed ~1.1M
+        const MEM_CEILING: u64 = 1_000_000; // observed ~0.43M
+        const READ_ENTRY_CEILING: u32 = 70; // observed ~45; Soroban allows 100
+        let env = Env::default();
+        env.mock_all_auths_allowing_non_root_auth();
+        let n = common::MAX_ADMINS;
+        let admins = n_admins(&env, n);
+        let (client, _registry) = deploy_pair(&env, admins.clone(), n, 0);
+        let proposer = admins.get(0).unwrap();
+        let pid = client.propose_admin_action(&proposer, &AdminAction::SetThreshold(1));
+        for i in 1..n {
+            client.approve_admin_action(&admins.get(i).unwrap(), &pid);
+        }
+        client.execute_admin_action(&proposer, &pid);
+
+        let est = env.cost_estimate();
+        let cpu = est.budget().cpu_instruction_cost();
+        let mem = est.budget().memory_bytes_cost();
+        let res = est.resources();
+        std::println!(
+            "donation execute at cap: cpu={cpu} mem={mem} disk_reads={} mem_reads={}",
+            res.disk_read_entries,
+            res.memory_read_entries
+        );
+        assert!(cpu < CPU_CEILING, "cpu {cpu}");
+        assert!(mem < MEM_CEILING, "mem {mem}");
+        assert!(
+            res.disk_read_entries + res.memory_read_entries < READ_ENTRY_CEILING,
+            "ledger read entries regressed"
         );
     }
 }

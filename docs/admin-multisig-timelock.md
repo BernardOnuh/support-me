@@ -58,6 +58,12 @@ same creator can register an available name again. If an admin releases a name
 for a key rotation, the new wallet must sign its own registration and the open
 name can be claimed by another wallet first.
 
+### Admin Set Size Limit (`MAX_ADMINS`)
+
+Both contracts cap the admin set at `MAX_ADMINS = 20` (`contracts/common`). The cap is enforced in three places: the constructor (an oversized list fails with `TooManyAdmins`; `validate_admin_set` asserts it again as a backstop, before its quadratic duplicate scan), `AddAdmin` proposal validation, and the `AddAdmin` execution arm (the set can fill up between proposal and execution). `TooManyAdmins` is code 36 on `DonationError` and 31 on `RegistryError`; it was appended without renumbering.
+
+Why 20: `execute_admin_action` and `cancel_admin_action` recount votes with one persistent read per admin, `is_admin` scans the whole admin vector, and that vector lives in instance storage, which is loaded on every invocation. Soroban limits the ledger entries a transaction may read or footprint, so an unbounded set could make governance (including `RemoveAdmin`) unexecutable. At 20 admins the worst-case execution (every admin has approved) measures about 1.1M CPU instructions, 0.43M bytes of memory and 45 ledger read entries in the test host. The `test_execute_at_max_admins_stays_within_budget` tests in each contract assert ceilings of 2.5M CPU, 1M memory and 70 read entries (the network limit is 100 read entries), so a regression shows up in CI. To make room for a new admin once at the cap, propose `RemoveAdmin` first.
+
 ---
 
 ## 3. Operations Runbook
@@ -84,6 +90,7 @@ The action is checked against the contract's current state before it is stored, 
 | --- | --- | --- |
 | `SetThreshold(n)` | `n` is 0 or above the current admin count | `InvalidThreshold` |
 | `AddAdmin(a)` | `a` is already an admin | `AdminAlreadyExists` |
+| `AddAdmin(a)` | the admin set already holds `MAX_ADMINS` (20) admins | `TooManyAdmins` |
 | `RemoveAdmin(a)` | `a` is not an admin | `AdminNotFound` |
 | `RemoveAdmin(a)` | `a` is the last admin | `CannotRemoveAllAdmins` |
 | `RemoveAdmin(a)` | the remaining admins would be fewer than the threshold | `ThresholdExceedsAdmins` |
@@ -91,7 +98,7 @@ The action is checked against the contract's current state before it is stored, 
 | `SetMinDonation(x)` / `SetMaxDonation(x)` (donation only) | the new bound would put the minimum above a non-zero maximum | `InvalidDonationLimits` |
 | `SetTimelockDelay(x)` | `x` is longer than the 7-day proposal lifetime (`ADMIN_PROPOSAL_TTL_SECONDS`) | `InvalidTimelockDelay` |
 
-Execution still enforces these conditions, because the admin set, threshold, donation limits or proposal lifetime can change while a proposal waits. An `AddAdmin` or `RemoveAdmin` that would change nothing by then fails with `AdminAlreadyExists` or `AdminNotFound` and stays unexecuted, so it can be cancelled.
+Execution still enforces these conditions, because the admin set, threshold, donation limits or proposal lifetime can change while a proposal waits. An `AddAdmin` or `RemoveAdmin` that would change nothing by then fails with `AdminAlreadyExists`, `AdminNotFound` or (for `AddAdmin` when other proposals already filled the set) `TooManyAdmins` and stays unexecuted, so it can be cancelled.
 
 ---
 
