@@ -1,4 +1,5 @@
-import { renderBaseLayout, escapeHtml } from "./baseLayout";
+import { renderBaseLayout, escapeHtml, getAppUrl } from "./baseLayout";
+import { getStellarNetworkName } from "../stellarNetwork";
 
 export interface RenderedEmail {
   subject: string;
@@ -21,6 +22,8 @@ export interface DonationConfirmationEmailContext {
   amount: number;
   currency: string;
   transactionHash?: string | null;
+  /** Optional creator profile / support-again URL; falls back to config.appUrl (#780). */
+  supportAgainUrl?: string;
 }
 
 export interface MagicLinkEmailContext {
@@ -149,12 +152,18 @@ const FAILURE_COPY: Record<FailureReason, { explanation: string; fix: string }> 
   },
 };
 
+const EXPLORER_PREFIX_BY_NETWORK: Record<"testnet" | "mainnet" | "futurenet", string> = {
+  testnet: "testnet",
+  mainnet: "public",
+  futurenet: "futurenet",
+};
+
 /**
- * Generates an explorer link for Stellar testnet / public transactions.
+ * Generates an explorer link for Stellar transactions using the backend's
+ * canonical `getStellarNetworkName()` source of truth (#780).
  */
-function getExplorerUrl(txHash: string): string {
-  const isTestnet = (process.env.NEXT_PUBLIC_STELLAR_NETWORK || "TESTNET").toUpperCase() === "TESTNET";
-  const networkPrefix = isTestnet ? "testnet" : "public";
+export function getExplorerUrl(txHash: string): string {
+  const networkPrefix = EXPLORER_PREFIX_BY_NETWORK[getStellarNetworkName()];
   return `https://stellar.expert/explorer/${networkPrefix}/tx/${txHash}`;
 }
 
@@ -175,9 +184,7 @@ export function donationReceiptEmail(ctx: DonationReceiptEmailContext): Rendered
     ? `You received an anonymous donation of ${formattedAmount}!`
     : `You received a ${formattedAmount} donation from ${donorDisplay}!`;
 
-  const dashboardUrl =
-    ctx.dashboardUrl ||
-    `${(process.env.APP_URL || "https://supportme.app").replace(/\/$/, "")}/dashboard`;
+  const dashboardUrl = ctx.dashboardUrl || `${getAppUrl()}/dashboard`;
 
   const txLink = ctx.transactionHash
     ? `<a href="${escapeHtml(getExplorerUrl(ctx.transactionHash))}" style="color:#0284c7;text-decoration:none;font-family:monospace;word-break:break-all;">${escapeHtml(
@@ -401,11 +408,12 @@ export function donationReceivedEmail(ctx: DonationReceivedEmailContext): Render
 export function donationConfirmationEmail(ctx: DonationConfirmationEmailContext): RenderedEmail {
   const amount = formatAmount(ctx.amount, ctx.currency);
   const subject = `Thanks for supporting ${ctx.creatorName}!`;
+  const supportAgainUrl = ctx.supportAgainUrl || getAppUrl();
   const html = renderBaseLayout({
     title: subject,
     heading: subject,
     bodyHtml: `<p style="margin:0 0 12px;line-height:1.5;">Your donation of <strong>${escapeHtml(amount)}</strong> to <strong>${escapeHtml(ctx.creatorName)}</strong> was recorded.</p>${ctx.transactionHash ? `<p style="margin:0;font-size:13px;color:#78716c;word-break:break-all;">Transaction: ${escapeHtml(ctx.transactionHash)}</p>` : ""}`,
-    cta: { label: "Support again", url: "https://supportme.app" },
+    cta: { label: "Support again", url: supportAgainUrl },
   });
   const text = [`Thanks for supporting ${ctx.creatorName}!`, "", `Your donation of ${amount} to ${ctx.creatorName} was recorded.`, ...(ctx.transactionHash ? [`Transaction: ${ctx.transactionHash}`] : [])].join("\n");
   return { subject, html, text };

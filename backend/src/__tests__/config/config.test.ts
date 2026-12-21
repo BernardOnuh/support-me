@@ -43,10 +43,34 @@ describe("required env validation (#178)", () => {
     expect(() => getJwtSecret()).toThrow(MissingEnvError);
   });
 
-  it("starts normally once JWT_SECRET is configured", () => {
-    process.env.JWT_SECRET = "a-real-configured-secret";
+  it.each([
+    "a".repeat(31),
+    "your-secret-key-here-change-in-production",
+    "  YOUR-SECRET-KEY-HERE-CHANGE-IN-PRODUCTION  ",
+  ])("refuses to start in production with weak JWT_SECRET %p", (secret) => {
+    process.env.JWT_SECRET = secret;
+    expect(() => assertRequiredEnv()).toThrow(/JWT_SECRET must be at least 32 characters/);
+  });
+
+  it("starts normally with a configured 32-character secret", () => {
+    const secret = "0123456789abcdef0123456789abcdef";
+    process.env.JWT_SECRET = secret;
     expect(() => assertRequiredEnv()).not.toThrow();
-    expect(getJwtSecret()).toBe("a-real-configured-secret");
+    expect(getJwtSecret()).toBe(secret);
+  });
+
+  it("warns about a weak development secret without exposing it", () => {
+    process.env.NODE_ENV = "development";
+    process.env.JWT_SECRET = "short-development-secret";
+    const write = jest.spyOn(process.stdout, "write").mockReturnValue(true);
+    try {
+      expect(() => assertRequiredEnv()).not.toThrow();
+      expect(write).toHaveBeenCalledWith(expect.stringContaining('"level":"warn"'));
+      expect(write).toHaveBeenCalledWith(expect.stringContaining("JWT_SECRET"));
+      expect(write).not.toHaveBeenCalledWith(expect.stringContaining(process.env.JWT_SECRET));
+    } finally {
+      write.mockRestore();
+    }
   });
 
   it("trims surrounding whitespace from a configured secret", () => {

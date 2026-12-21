@@ -7,10 +7,9 @@ import LeaderboardPage from '../page';
 
 vi.mock('next/image', () => ({
   default: ({ src, alt, unoptimized, ...rest }: ImageProps) => {
-    // Accepted but intentionally unused: next/image's own prop, irrelevant to this plain-<img> stub.
-    void unoptimized;
+    // Surfaced as a data attribute so tests can assert avatars are not opted out of optimization.
     // eslint-disable-next-line @next/next/no-img-element -- test stub standing in for next/image, not a real <img>
-    return <img src={typeof src === 'string' ? src : undefined} alt={alt} {...rest} />;
+    return <img src={typeof src === 'string' ? src : undefined} alt={alt} data-unoptimized={unoptimized ? 'true' : undefined} {...rest} />;
   },
 }));
 
@@ -157,6 +156,18 @@ describe('LeaderboardPage', () => {
     // Check rank 4 in table
     expect(screen.getAllByText('#4').length).toBeGreaterThan(0);
     expect(screen.getAllByText('Dave').length).toBeGreaterThan(0);
+  });
+
+  it('does not opt avatars out of Next image optimization', async () => {
+    render(<LeaderboardPage />);
+
+    await waitFor(() => {
+      expect(screen.getAllByText('Alice In Chains').length).toBeGreaterThan(0);
+    });
+
+    const avatars = screen.getAllByAltText(/alice in chains/i).filter((el) => el.tagName === 'IMG');
+    expect(avatars.length).toBeGreaterThan(0);
+    for (const img of avatars) expect(img).not.toHaveAttribute('data-unoptimized');
   });
 
   it('switches to top supporters with the keyboard and fetches supporter rankings', async () => {

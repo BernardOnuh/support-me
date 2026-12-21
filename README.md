@@ -1,4 +1,4 @@
-# SupportMe
+# SupportMe 
 
 [![CI](https://github.com/ssupportme/support-me/actions/workflows/ci.yml/badge.svg)](https://github.com/ssupportme/support-me/actions/workflows/ci.yml)
 
@@ -97,13 +97,13 @@ any existing caller). Promoting the *live* demo to v2 is still a manual,
 deliberate step: update `NEXT_PUBLIC_DONATION_CONTRACT_ID`/
 `NEXT_PUBLIC_CREATOR_REGISTRY_CONTRACT_ID` on Vercel and set
 `DONATION_CONTRACT_ID` (backend) plus `EXECUTOR_SECRET_KEY` on Railway (see
-"What's New (v5)" above). That production repoint is intentionally left for
+the [contract deployment workflow](docs/contract-deploy-workflow.md)). That production repoint is intentionally left for
 a maintainer to trigger, not done as part of an automated change — flipping
 a live, user-facing
 deployment's contract addresses is a deliberate release action.
 
 The frontend calls the `donation` contract directly from
-`frontend/lib/contract.js` (simulate → sign → submit → poll for
+`frontend/lib/contract.ts` (simulate → sign → submit → poll for
 confirmation), with live transaction status shown on the donation page and
 errors categorized as wallet, simulation, or network failures. The
 `creator-registry` contract is never called directly by the frontend — it is
@@ -118,7 +118,7 @@ only reachable through the `donation` contract's cross-contract calls.
 - **Multi-Asset Tipping**: Supporters can tip in XLM, USDC, or USDT — resolved client-side in [`frontend/lib/assets.ts`](frontend/lib/assets.ts); set `NEXT_PUBLIC_USDC_ISSUER`/`NEXT_PUBLIC_USDT_ISSUER` to enable each asset in the selector, otherwise the UI falls back to XLM-only. A creator opts each asset in/out from `/settings` (`acceptsXlm`/`acceptsUsdc`/`acceptsUsdt`)
 - **Creator Goals**: A creator can track multiple simultaneous and/or recurring (weekly/monthly) donation goals, each denominated in a single asset. A donation applies in full to every active goal that matches its asset — not split between them. Amounts are tracked per-asset, never normalized to USD (no price oracle exists in this app). See [`backend/src/services/goalService.ts`](backend/src/services/goalService.ts), [`backend/src/services/goalResetScheduler.ts`](backend/src/services/goalResetScheduler.ts)
 - **Recurring Donations**: Supporters grant the `donation` contract a standard SAC allowance (`approve`) and call `subscribe` to record a schedule (weekly, monthly, or custom); a backend-held "executor" keypair then calls `charge_subscription` per interval via `transfer_from`. The executor never custodies funds — `transfer_from`'s `to` is pinned to the subscription's stored creator inside the contract, so a leaked executor key can at most accelerate/replay already-approved charges, not redirect them. Supporters manage/cancel subscriptions at `/app/subscriptions` (cancelling revokes the remaining allowance in the same transaction). See [`contracts/donation/src/lib.rs`](contracts/donation/src/lib.rs), [`backend/src/services/subscriptionExecutor.ts`](backend/src/services/subscriptionExecutor.ts). Requires `EXECUTOR_SECRET_KEY` (see [`backend/.env.example`](backend/.env.example)); the v2 contracts must be pointed at (see contract table above) — the live demo still runs on v1.
-- **Fiat Cash-Out (SEP-24)**: Creators can withdraw earnings through a Stellar anchor from `/settings` (SEP-10 sign-in → hosted KYC/bank form → on-chain transfer → live status), implemented in [`frontend/lib/anchor.js`](frontend/lib/anchor.js). Defaults to the SDF reference anchor (`testanchor.stellar.org`, asset `SRT`) on testnet; point `NEXT_PUBLIC_ANCHOR_*` at a real anchor to go live. This is a testnet-only demo by design — SEP-24 is not live on mainnet yet.
+- **Fiat Cash-Out (SEP-24)**: Creators can withdraw earnings through a Stellar anchor from `/settings` (SEP-10 sign-in → hosted KYC/bank form → on-chain transfer → live status), implemented in [`frontend/lib/anchor.ts`](frontend/lib/anchor.ts). Defaults to the SDF reference anchor (`testanchor.stellar.org`, asset `SRT`) on testnet; point `NEXT_PUBLIC_ANCHOR_*` at a real anchor to go live. This is a testnet-only demo by design — SEP-24 is not live on mainnet yet.
 - **Donation Tracking**: Backend-stored donation history with stats
 - **Creator Dashboard**: Real-time analytics and recent supporter feed, updated live over SSE
 - **Profile Settings**: Update profile information, display name, bio, and connect/update wallet address
@@ -148,6 +148,59 @@ overview.
 
 ```
 .
+├── .github/
+│   └── workflows/
+│       └── ci.yml              # CI: contracts (cargo), backend (jest), frontend (vitest)
+├── contracts/                   # Soroban smart contracts (Rust)
+│   ├── donation/                # Settles donations, records on-chain, cross-calls the registry
+│   ├── creator-registry/        # Owns creator profile state and lifetime totals
+│   └── common/                  # Shared types between contracts
+├── backend/                    # Express API and Prisma schema
+│   ├── prisma/
+│   │   └── schema.prisma       # Database models
+│   ├── src/
+│   │   ├── routes/
+│   │   │   ├── auth.ts         # Authentication endpoints
+│   │   │   ├── creators.ts     # Creator profile endpoints
+│   │   │   ├── donations.ts    # Donation tracking endpoints
+│   │   │   └── events.ts       # SSE stream of on-chain donation events
+│   │   ├── services/
+│   │   │   ├── sorobanEventListener.ts  # Polls Soroban RPC for donation events
+│   │   │   └── eventBus.ts     # In-process pub/sub bridging listener → SSE route
+│   │   ├── middleware/
+│   │   │   ├── auth.ts         # JWT authentication middleware
+│   │   │   ├── validate.ts     # Zod request validation
+│   │   │   └── errorHandler.ts # Centralized error handling
+│   │   ├── schemas/             # Zod request schemas
+│   │   ├── errors/              # Typed application error classes
+│   │   ├── __tests__/           # Jest + Supertest test suite
+│   │   ├── app.ts              # Express app setup
+│   │   ├── server.ts           # Server entry point
+│   │   └── prisma.ts           # Prisma client
+│   └── package.json
+├── frontend/                   # Next.js application
+│   ├── app/
+│   │   ├── auth/               # Authentication pages
+│   │   │   └── username/       # Username creation after first wallet sign-in
+│   │   ├── dashboard/          # Creator dashboard (SSE-updated, with tests)
+│   │   ├── settings/           # Profile and wallet settings
+│   │   ├── [username]/         # Dynamic creator profile pages (SSE-updated)
+│   │   ├── donate/             # Redirect page
+│   │   ├── error.tsx           # Root error boundary
+│   │   ├── layout.tsx          # Root layout with AuthProvider
+│   │   ├── page.tsx            # Landing page
+│   │   └── globals.css
+│   ├── components/             # Reusable React components (incl. Skeleton, tested)
+│   ├── context/
+│   │   └── AuthContext.tsx     # Global auth state (tested)
+│   ├── lib/
+│   │   ├── wallet.ts           # Multi-wallet connection (Stellar Wallets Kit)
+│   │   └── contract.ts         # Soroban donation contract calls
+│   ├── vitest.config.ts        # Vitest + React Testing Library setup
+│   └── package.json
+├── docs/                       # Project documentation (index: docs/README.md)
+├── PRD(v2).md                  # Product requirements
+├── CONTRIBUTING.md             # Contribution guide
 ├── .github/                         # GitHub configuration
 │   ├── ISSUE_TEMPLATE/              # Bug, feature, security, and config for the chooser
 │   ├── workflows/                   # CI (ci.yml) and testnet-integration (testnet-integration.yml)
@@ -220,6 +273,11 @@ overview.
   npm 11's resolver).
 - PostgreSQL
 - A Stellar wallet browser extension (Freighter, xBull, Albedo, Rabet, or Lobstr)
+- Rust 1.92.0 with the `wasm32v1-none` target, `rustfmt`, and `clippy` (pinned
+  in [`rust-toolchain.toml`](rust-toolchain.toml); `rustup` installs it
+  automatically when working on `contracts/`)
+- Stellar CLI 25.2.0 (`stellar-cli`, required for the optimized contract WASM
+  build)
 
 ### Backend Setup
 
@@ -444,7 +502,7 @@ DONATION_CONTRACT_ID=CAO2UABEB4A3EYFTWCMOSTFAUZ5FBSFRESQGWQHOLASZ3RHDCQHQG2LP
 # Optional: enables the SubscriptionExecutor that auto-charges due recurring
 # donations. Without this set, the backend logs a warning and skips
 # charging — subscriptions can still be created/cancelled, they just won't
-# auto-charge. See "What's New (v5)" above for setup steps.
+# auto-charge. See the Recurring Donations feature under Subscriptions above for setup steps.
 # EXECUTOR_SECRET_KEY=S...
 # SUBSCRIPTION_EXECUTOR_POLL_INTERVAL_MS=60000
 
@@ -603,7 +661,7 @@ cargo test --workspace
 cd backend
 npm test
 
-# Backend Postgres integration tests (requires a reachable DATABASE_URL, migrations applied)
+# Backend Postgres integration tests (requires a local TEST_DATABASE_URL or DATABASE_URL)
 npm run test:integration
 
 # Frontend unit tests (Vitest + React Testing Library)

@@ -12,6 +12,9 @@ document under `docs/`, add a link to it here.
 - [Adding translations](i18n.md): how to add interface strings and languages.
 - [Testing](../TESTING.md): what CI runs and how to run each test suite
   locally.
+- [Testnet quickstart](testnet-quickstart.md): the first step for a new
+  tester — wallet setup, Friendbot funding, a USDC trustline and a first
+  confirmed tip on testnet.
 - [Testnet troubleshooting](testnet-troubleshooting.md): every wallet,
   donation, subscription and cash-out error title, with testnet causes and
   fixes, plus an FAQ.
@@ -21,6 +24,10 @@ document under `docs/`, add a link to it here.
   demo.
 - [Architecture overview](architecture.md): components, data flow and how the
   frontend, backend and contracts fit together.
+- [Architecture](arch.md): the three layers, on-chain contracts, backend and
+  frontend, and how they fit together.
+- [Accessibility audit](access.md): WCAG 2.1 AA audit and remediation report
+  for the web application.
 
 ## Backend & API
 
@@ -48,6 +55,9 @@ document under `docs/`, add a link to it here.
 
 ## Operations
 
+- [Testnet reset runbook](testnet-reset-runbook.md): recovery steps after an
+  SDF testnet reset wipes the deployed contracts, accounts and allowances:
+  redeploy, clean up the database and update environment variables.
 - [Production runbook](production-runbook.md): incident response for RPC
   outages, database problems, failed recurring charges, bad deploys and
   executor key issues.

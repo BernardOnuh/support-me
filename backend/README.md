@@ -73,16 +73,25 @@ With the backend dependencies and generated Prisma client already available,
 and a running local/test PostgreSQL database, run from `backend/`:
 
 ```bash
-DATABASE_URL='postgresql://postgres:postgres@localhost:5432/supportme' npm run test:integration
+TEST_DATABASE_URL='postgresql://postgres:postgres@localhost:5432/supportme' npm run test:integration
 ```
+
+`TEST_DATABASE_URL` is preferred over `DATABASE_URL` so a hosted development
+database in `backend/.env` is not touched accidentally. When `TEST_DATABASE_URL`
+is unset, the runner falls back to `DATABASE_URL`. Because the runner executes
+`CREATE DATABASE` and `DROP DATABASE` on the target server, it refuses to run
+against non-local hosts (`localhost`, `127.0.0.1`, `::1`, or `*.test`) unless
+`INTEGRATION_ALLOW_REMOTE=true` is explicitly set, and always refuses to run
+when `NODE_ENV=production`. It prints the target host before creating the
+temporary database.
 
 The database role needs `CREATEDB` and permission to drop the database it
 creates. Point the command at a local/test Postgres instance, never production.
-The runner creates a randomly named temporary database and a fresh schema for
-each invocation, runs `prisma migrate deploy` against it, runs the separate
-Jest integration project serially, and drops the temporary database (including
-its schema) in a `finally` block even when a test fails. Each test truncates
-only tables in that schema; the supplied database is used only as the
+The runner creates a randomly named temporary database (with a matching schema
+inside it) for each invocation, runs `prisma migrate deploy` against it, runs
+the separate Jest integration project serially, and drops the temporary database
+(including its schema) in a `finally` block even when a test fails. Each test
+truncates only tables in that schema; the supplied database is used only as the
 administrative connection. A separate database avoids cross-schema catalog
 guards in historical migrations interfering with setup. If the process is
 forcibly killed, its `integration_<uuid>` database may need manual removal.

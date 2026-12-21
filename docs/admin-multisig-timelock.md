@@ -14,6 +14,13 @@ To protect user funds and creator registry records against single-key compromise
 5. **Proposal Cancellation**: A proposal's original creator can unilaterally cancel it via `cancel_admin_action`. Other admins can also cancel a proposal once a threshold of non-proposer admins approve cancellation. Cancelled proposals can never be executed.
 6. **Dynamic Approval Recount**: Approvals are recounted against the current admin set at execution time. If an admin who approved a proposal is later removed via `RemoveAdmin`, their approval no longer counts toward the threshold.
 
+The direct setters `set_executor`, `add_allowed_token`, `remove_allowed_token`,
+`set_min_donation`, `set_max_donation`, and the registry's
+`set_donation_contract` require threshold 1 and a zero timelock. Otherwise
+they return `MultiSigRequired` and the equivalent proposal follows the
+configured approvals and delay. The proposal creator supplies the first
+approval, so a threshold-1 proposal needs only execution after its ETA.
+
 ---
 
 ## 2. High-Risk Administrative Actions
@@ -24,7 +31,9 @@ Administrative actions are divided by contract support:
 - `AddAdmin(Address)`: Adds a new trusted address to the contract admin list. JSON: `{"AddAdmin": "<NEW_ADMIN_ADDRESS>"}`
 - `RemoveAdmin(Address)`: Revokes admin privileges from an address. JSON: `{"RemoveAdmin": "<ADMIN_ADDRESS>"}`
 - `SetThreshold(u32)`: Adjusts the signature threshold ($M$). JSON: `{"SetThreshold": 2}`
-- `SetDonationContract(Address)`: On `creator-registry`, updates the bound donation contract address. On `donation`, updates the bound creator registry address. JSON: `{"SetDonationContract": "<CONTRACT_ADDRESS>"}`
+- `SetTimelockDelay(u64)`: Raises or lowers the delay (in seconds) applied to future admin proposals. Must not exceed the 7-day proposal lifetime (`ADMIN_PROPOSAL_TTL_SECONDS`), otherwise proposals would expire before their ETA. JSON: `{"SetTimelockDelay": 86400}`. Emits `TimelockChangedEvent` (`timelock_chg`).
+- `SetDonationContract(Address)`: On `creator-registry` only, updates the authorized donation contract address. JSON: `{"SetDonationContract": "<DONATION_CONTRACT_ADDRESS>"}`
+- `SetRegistry(Address)`: On `donation` only, updates the creator-registry address used for donation recording. JSON: `{"SetRegistry": "<REGISTRY_CONTRACT_ADDRESS>"}`. The donation contract also accepts the legacy `SetDonationContract` variant when executing proposals stored before this naming correction.
 
 ### Donation-Contract-Only Actions
 The following actions are supported exclusively by the `donation` contract (and rejected with `UnsupportedAction` by `creator-registry`):
@@ -35,6 +44,19 @@ The following actions are supported exclusively by the `donation` contract (and 
 - `RemoveAllowedToken(Address)`: Removes a token from the allowlist. JSON: `{"RemoveAllowedToken": "<TOKEN_ADDRESS>"}`
 - `SetMinDonation(i128)`: Sets the minimum donation guardrail in stroops (0 disables). JSON: `{"SetMinDonation": 10000000}`
 - `SetMaxDonation(i128)`: Sets the maximum donation guardrail in stroops (0 disables). JSON: `{"SetMaxDonation": 1000000000}`
+
+### Creator Registry Username Revocation
+
+`RevokeUsername(Address, String)` releases the specified creator's current
+username. The proposal must supply the creator address and the exact name
+that should be released. The registry checks both at proposal creation and
+execution. A creator who renames while the proposal waits keeps the new name.
+
+The released name is available for registration. The creator's donation totals,
+registration timestamp, and funding goal stay with the original address. The
+same creator can register an available name again. If an admin releases a name
+for a key rotation, the new wallet must sign its own registration and the open
+name can be claimed by another wallet first.
 
 ---
 
@@ -67,8 +89,9 @@ The action is checked against the contract's current state before it is stored, 
 | `RemoveAdmin(a)` | the remaining admins would be fewer than the threshold | `ThresholdExceedsAdmins` |
 | `SetMinDonation(x)` / `SetMaxDonation(x)` (donation only) | `x` is negative | `InvalidAmount` |
 | `SetMinDonation(x)` / `SetMaxDonation(x)` (donation only) | the new bound would put the minimum above a non-zero maximum | `InvalidDonationLimits` |
+| `SetTimelockDelay(x)` | `x` is longer than the 7-day proposal lifetime (`ADMIN_PROPOSAL_TTL_SECONDS`) | `InvalidTimelockDelay` |
 
-Execution still enforces these conditions, because the admin set, threshold or donation limits can change while a proposal waits. An `AddAdmin` or `RemoveAdmin` that would change nothing by then fails with `AdminAlreadyExists` or `AdminNotFound` and stays unexecuted, so it can be cancelled.
+Execution still enforces these conditions, because the admin set, threshold, donation limits or proposal lifetime can change while a proposal waits. An `AddAdmin` or `RemoveAdmin` that would change nothing by then fails with `AdminAlreadyExists` or `AdminNotFound` and stays unexecuted, so it can be cancelled.
 
 ---
 

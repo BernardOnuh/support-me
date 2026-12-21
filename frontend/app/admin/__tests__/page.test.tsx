@@ -141,6 +141,35 @@ describe('AdminPage overview (#460)', () => {
     expect(screen.getByText('10.00 XLM')).toBeInTheDocument();
   });
 
+  it('renders without crashing for a user with no wallet (magic-link/Twitter signup) (#693)', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              ...overview,
+              users: [
+                {
+                  id: 3,
+                  walletAddress: null,
+                  joinedAt: '2026-11-03T00:00:00Z',
+                  username: 'nowallet',
+                  displayName: null,
+                  earningsByCurrency: {},
+                },
+              ],
+            }),
+            { status: 200 }
+          )
+      )
+    );
+    await renderAdminPage();
+
+    await waitFor(() => expect(screen.getByText('nowallet')).toBeInTheDocument());
+    expect(screen.getByText('No wallet')).toBeInTheDocument();
+  });
+
   it('shows the backend error message when the overview fetch fails', async () => {
     vi.stubGlobal(
       'fetch',

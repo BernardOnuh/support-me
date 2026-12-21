@@ -473,6 +473,48 @@ describe('SettingsPage', () => {
     expect(notify.error).toHaveBeenCalledWith('Enter at most 6 preset amounts.');
   });
 
+  // #690: after a reload, AuthContext restores `authUser` but not the
+  // in-memory `token` (the session lives in an httpOnly cookie instead).
+  // Saving must still work by sending the cookie, never a literal
+  // "Bearer null" header.
+  it('saves the profile after a reload (token null, authUser present) using the cookie instead of a bearer token', async () => {
+    mockFetchRoutes({
+      '/api/creators/me': { body: baseCreator },
+      '/api/creators/bob': { body: baseCreator },
+      '/api/goals/bob': { body: { items: [] } },
+    });
+    mockUseAuth.mockReturnValue({
+      user: { id: 1, walletAddress: baseCreator.walletAddress },
+      token: null,
+      loading: false,
+      loginWithWallet: vi.fn(),
+      getTwitterRedirectUrl: vi.fn(),
+      completeTwitterLogin: vi.fn(),
+      requestMagicLink: vi.fn(),
+      verifyMagicLink: vi.fn(),
+      logout: vi.fn(),
+    });
+    const user = userEvent.setup();
+
+    render(<SettingsPage />);
+    await waitFor(() => expect(screen.getByText('Accept XLM')).toBeInTheDocument());
+
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+
+    await waitFor(() => {
+      const putCall = (global.fetch as ReturnType<typeof vi.fn>).mock.calls.find((call) => {
+        const [url, init] = call as [string, RequestInit];
+        return url.includes('/api/creators/bob') && init?.method === 'PUT';
+      }) as [string, RequestInit] | undefined;
+      expect(putCall).toBeTruthy();
+      const [, init] = putCall!;
+      expect(init.credentials).toBe('include');
+      const headers = init.headers as Record<string, string> | undefined;
+      expect(headers?.Authorization).toBeUndefined();
+      expect(JSON.stringify(headers ?? {})).not.toContain('Bearer null');
+    });
+  });
+
   it('shows a retry card instead of create-username CTA when creator fails to load', async () => {
     const invalidate = vi.fn();
     mockUseCreator.mockReturnValue({

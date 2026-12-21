@@ -46,6 +46,13 @@ interface GoalDraft {
 
 const GOAL_CURRENCIES = ['XLM', 'USDC', 'USDT'];
 
+// The session now lives in an httpOnly cookie (credentials: 'include'); the
+// in-memory token is only a fallback for API deployments still on bearer
+// auth, so it must never be sent as the literal string "Bearer null" after a
+// reload wipes it.
+const authHeaders = (token: string | null): Record<string, string> =>
+  token ? { Authorization: `Bearer ${token}` } : {};
+
 // Shared by the create and edit forms so both reject the same input.
 const parseGoalTarget = (value: string): number | null => {
   const target = Number(value);
@@ -164,9 +171,10 @@ export default function SettingsPage() {
     try {
       const res = await fetch(`${API_URL}/api/goals/${creator.username}`, {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
+          ...authHeaders(token),
         },
         body: JSON.stringify({
           title: newGoalTitle.trim() || undefined,
@@ -217,9 +225,10 @@ export default function SettingsPage() {
     try {
       const res = await fetch(`${API_URL}/api/goals/${goalDraft.id}`, {
         method: 'PUT',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
+          ...authHeaders(token),
         },
         // null (not undefined) so emptying a field clears it server-side.
         body: JSON.stringify({
@@ -248,7 +257,8 @@ export default function SettingsPage() {
     try {
       const res = await fetch(`${API_URL}/api/goals/${goal.id}`, {
         method: 'DELETE',
-        headers: { Authorization: `Bearer ${token}` },
+        credentials: 'include',
+        headers: authHeaders(token),
       });
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
@@ -354,9 +364,10 @@ export default function SettingsPage() {
     try {
       const res = await fetchWithRetry(`${API_URL}/api/creators/${creator.username}`, {
         method: 'PUT',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
+          ...authHeaders(token),
         },
         body: JSON.stringify({
           displayName: displayName.trim() || undefined,
@@ -469,7 +480,6 @@ export default function SettingsPage() {
                       width={80}
                       height={80}
                       className="w-full h-full object-cover"
-                      unoptimized
                     />
                   ) : (
                     <span className="text-2xl font-extrabold text-muted">

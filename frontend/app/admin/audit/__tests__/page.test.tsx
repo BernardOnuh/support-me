@@ -133,6 +133,26 @@ describe('AdminAuditPage entries (#460)', () => {
     expect(screen.getByText('Page 2 of 2')).toBeInTheDocument();
   });
 
+  it('shows "No wallet" instead of crashing when an admin action has no wallet on file (#693)', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              items: [{ ...entry(1, 'USER_BANNED', '42'), adminWalletAddress: '' }],
+              pagination: { page: 1, limit: 20, total: 1, totalPages: 1 },
+            }),
+            { status: 200 }
+          )
+      )
+    );
+    await renderAuditPage();
+
+    await waitFor(() => expect(screen.getByText('USER_BANNED')).toBeInTheDocument());
+    expect(screen.getByText(/No wallet/)).toBeInTheDocument();
+  });
+
   it('shows the empty state when there are no audit entries', async () => {
     vi.stubGlobal(
       'fetch',

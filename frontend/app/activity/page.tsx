@@ -146,7 +146,7 @@ export default function ActivityPage() {
                           onClick={() => setEarningsCurrency(currency)}
                           className={`px-2.5 py-1 text-xs font-bold transition-colors ${
                             selectedCurrency === currency
-                              ? 'bg-ink text-white'
+                              ? 'bg-ink text-background'
                               : 'bg-transparent text-ink hover:bg-accent-bg'
                           }`}
                         >

@@ -29,6 +29,12 @@ export class UnauthorizedError extends AppError {
   }
 }
 
+export class ReauthenticationRequiredError extends AppError {
+  constructor(message = "Recent authentication required, please sign in again") {
+    super(message, 401, "REAUTH_REQUIRED");
+  }
+}
+
 export class ForbiddenError extends AppError {
   constructor(message = "Forbidden") {
     super(message, 403, "FORBIDDEN");

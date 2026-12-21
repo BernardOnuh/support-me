@@ -39,7 +39,7 @@ dashboard. JWTs are signed with `JWT_SECRET` and expire after 7 days.
 The wallet flow proves control of the private key for a Stellar public address;
 the address alone is not sufficient to sign in. The frontend orchestration is
 in [`AuthContext.tsx`](../frontend/context/AuthContext.tsx), wallet signing is
-wrapped by [`wallet.js`](../frontend/lib/wallet.js), and the backend endpoints
+wrapped by [`wallet.ts`](../frontend/lib/wallet.ts), and the backend endpoints
 are implemented in [`auth.ts`](../backend/src/routes/auth.ts).
 
 ### End-to-end flow
@@ -49,15 +49,18 @@ are implemented in [`auth.ts`](../backend/src/routes/auth.ts).
   `{ walletAddress }`.
 2. The backend validates the address, creates a cryptographically random
   16-byte nonce, and builds a message containing the SupportMe sign-in text,
-  address, nonce, and issue time. It stores that message with a five-minute
-  expiry and returns `{ message }`. Challenge creation is rate-limited by IP
-  and wallet address.
+  address, nonce, and issue time. It stores that message under a
+  `challengeId` with a five-minute expiry and returns `{ message,
+  challengeId }`. Challenge creation is rate-limited by IP and wallet
+  address.
 3. The frontend passes the exact message and address to the wallet's
   `signMessage` method. The wallet prompts the user and returns
   `signedMessage` (base64 encoded); the private key does not leave the wallet.
-4. The frontend posts `{ walletAddress, signedMessage }` to
-  `POST /api/auth/verify`. The backend looks up the unexpired challenge for
-  that address, prepends `Stellar Signed Message:\n` to the stored message,
+4. The frontend posts `{ walletAddress, challengeId, signedMessage }` to
+  `POST /api/auth/verify`. The backend looks up the unexpired challenge by
+  `challengeId` (falling back to the latest one for that address if
+  `challengeId` is omitted), prepends `Stellar Signed Message:\n` to the
+  stored message,
   hashes the resulting bytes with SHA-256, and verifies the decoded signature
   against the public key. A missing or expired challenge and an invalid
   signature are rejected.
@@ -89,13 +92,13 @@ sequenceDiagram
    Wallet-->>Frontend: Public address
    Frontend->>API: POST /api/auth/challenge { walletAddress }
    API->>Store: Save nonce-bearing message (5-minute expiry)
-   API-->>Frontend: { message }
+   API-->>Frontend: { message, challengeId }
    Frontend->>Wallet: signMessage(message, address)
    Wallet-->>User: Request signature approval
    User->>Wallet: Approve
    Wallet-->>Frontend: Base64 signedMessage
-   Frontend->>API: POST /api/auth/verify { walletAddress, signedMessage }
-   API->>Store: Get unexpired challenge
+   Frontend->>API: POST /api/auth/verify { walletAddress, challengeId, signedMessage }
+   API->>Store: Get unexpired challenge by challengeId
    API->>API: Verify SHA-256 signed-message signature
    API->>Store: Delete challenge after successful verification
    API->>DB: Upsert user and find creator profile
@@ -194,7 +197,7 @@ curl -s http://localhost:4000/api/auth/twitter
 # 2. Open redirectUrl in a browser, approve the app, and copy `code` and
 #    `state` from the URL Twitter redirects you to.
 
-# 3. Complete the exchange (POST also works; the route accepts the query params)
+# 3. Complete the exchange (GET only — the route does not accept POST)
 curl -s "http://localhost:4000/api/auth/twitter/callback?code=<CODE>&state=<STATE>"
 # → {"user":{...},"token":"<jwt>","hasProfile":false}
 ```
@@ -247,12 +250,18 @@ origin used to build the link.
 4. Restart the backend.
 
 **Running without an email provider:** if `RESEND_API_KEY` is unset, the mailer
-prints the message (including the magic link) to the backend log instead of
-sending it, so every flow still works end to end in local dev and CI:
+logs instead of sending. Outside production (`NODE_ENV` not `production`) the
+log line includes the full message body, so the magic-link URL — and the
+token in it — is visible in the backend log and every flow still works end to
+end in local dev and CI:
 
+```json
+{"timestamp":"...","level":"info","message":"email not sent: RESEND_API_KEY unset","to":"you@example.com","subject":"Sign in to SupportMe","text":"Sign in to SupportMe\n\nClick below to sign in...\n\nSign in: https://localhost:3000/auth/magic-link/verify?token=<TOKEN>\n\n..."}
 ```
-Email (not sent, RESEND_API_KEY unset) to you@example.com: Sign in to SupportMe
-```
+
+In production the body is omitted from this log line (it would otherwise leak
+recipient PII and sign-in tokens into logs), so this fallback only exists for
+local/CI use — production deployments must configure `RESEND_API_KEY`.
 
 Copy the token out of that logged link to complete the sign-in.
 
@@ -274,7 +283,8 @@ curl -s -X POST http://localhost:4000/api/auth/magic-link \
   -H 'Content-Type: application/json' \
   -d '{"email":"you@example.com"}'
 
-# 2. Grab the token. With RESEND_API_KEY unset, read it from the backend log:
+# 2. Grab the token. With RESEND_API_KEY unset and NODE_ENV not "production",
+#    the backend log line's "text" field contains the full "Sign in: ..." URL:
 #    .../auth/magic-link/verify?token=<TOKEN>
 
 # 3. Verify it (single-use, 15-minute window)

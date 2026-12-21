@@ -73,6 +73,22 @@ describe('ThemeEditor', () => {
     expect(screen.getByRole('button', { name: 'Save theme' })).toBeDisabled();
   });
 
+  // #690: after a reload, the in-memory token is null even though the
+  // creator is still signed in via the httpOnly session cookie. The save
+  // must still go through, authenticated by the cookie, never a literal
+  // "Bearer null" header.
+  it('still saves the theme after a reload when the token is null, sending credentials', async () => {
+    render(<ThemeEditor username="alice" displayName="Alice" token={null} initialTheme={null} />);
+
+    fireEvent.change(screen.getByLabelText('Accent color'), { target: { value: '#b42318' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save theme' }));
+
+    await waitFor(() => expect(notify.success).toHaveBeenCalledWith('Theme saved.'));
+    const [, init] = vi.mocked(fetch).mock.calls[0];
+    expect(init).toMatchObject({ credentials: 'include' });
+    expect((init?.headers as Record<string, string> | undefined)?.Authorization).toBeUndefined();
+  });
+
   it('resets to defaults and saves that as null, restoring the default design', async () => {
     renderEditor(savedTheme);
 

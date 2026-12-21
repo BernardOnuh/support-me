@@ -1,7 +1,7 @@
 jest.mock("../../prisma", () => ({
   __esModule: true,
   default: {
-    subscription: { update: jest.fn() },
+    subscription: { findMany: jest.fn().mockResolvedValue([]), update: jest.fn() },
     networkCheckpoint: {},
   },
 }));
@@ -47,6 +47,8 @@ jest.mock("../../services/donationNotifications", () => ({
 }));
 
 import { Keypair } from "@stellar/stellar-sdk";
+import * as Sentry from "@sentry/node";
+import prisma from "../../prisma";
 import {
   SubscriptionExecutor,
   isExecutorSideChargeError,
@@ -57,6 +59,9 @@ import { executorHealth } from "../../services/executorHealth";
 
 const mockedWithServer = withSorobanRpcServer as jest.Mock;
 const mockedBalance = getAccountBalanceXlm as jest.Mock;
+const mockedSentryCaptureMessage = Sentry.captureMessage as jest.Mock;
+const mockedFindMany = (prisma as unknown as { subscription: { findMany: jest.Mock } }).subscription
+  .findMany;
 
 type ExecutorFundingTestAccess = {
   keypair: Keypair;
@@ -74,6 +79,10 @@ describe("executor account funding (#279)", () => {
     network: process.env.STELLAR_NETWORK,
     friendbot: process.env.FRIENDBOT_URL,
     threshold: process.env.EXECUTOR_LOW_BALANCE_XLM,
+    donationContractId: process.env.DONATION_CONTRACT_ID,
+    executorSecretKey: process.env.EXECUTOR_SECRET_KEY,
+    pollIntervalMs: process.env.SUBSCRIPTION_EXECUTOR_POLL_INTERVAL_MS,
+    balanceRefreshIntervalMs: process.env.SUBSCRIPTION_EXECUTOR_BALANCE_REFRESH_INTERVAL_MS,
   };
   const originalFetch = global.fetch;
 
@@ -84,8 +93,15 @@ describe("executor account funding (#279)", () => {
     delete process.env.NEXT_PUBLIC_STELLAR_NETWORK;
     delete process.env.FRIENDBOT_URL;
     delete process.env.EXECUTOR_LOW_BALANCE_XLM;
+    delete process.env.SUBSCRIPTION_EXECUTOR_POLL_INTERVAL_MS;
+    delete process.env.SUBSCRIPTION_EXECUTOR_BALANCE_REFRESH_INTERVAL_MS;
+    mockedFindMany.mockResolvedValue([]);
     mockedBalance.mockResolvedValue("100.0000000");
     global.fetch = jest.fn().mockResolvedValue({ ok: true, status: 200 }) as never;
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
   });
 
   afterAll(() => {
@@ -94,6 +110,13 @@ describe("executor account funding (#279)", () => {
       ["STELLAR_NETWORK", originalEnv.network],
       ["FRIENDBOT_URL", originalEnv.friendbot],
       ["EXECUTOR_LOW_BALANCE_XLM", originalEnv.threshold],
+      ["DONATION_CONTRACT_ID", originalEnv.donationContractId],
+      ["EXECUTOR_SECRET_KEY", originalEnv.executorSecretKey],
+      ["SUBSCRIPTION_EXECUTOR_POLL_INTERVAL_MS", originalEnv.pollIntervalMs],
+      [
+        "SUBSCRIPTION_EXECUTOR_BALANCE_REFRESH_INTERVAL_MS",
+        originalEnv.balanceRefreshIntervalMs,
+      ],
     ] as const) {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
@@ -173,6 +196,101 @@ describe("executor account funding (#279)", () => {
     const health = executorHealth.getHealth();
     expect(health.balanceXlm).toBe("1.0000000");
     expect(health.lowBalance).toBe(true);
+    expect(health.balanceCheckedAt).not.toBeNull();
+  });
+
+  it("periodically refreshes executor balance and flips lowBalance as funds drain (#670)", async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date("2026-06-01T00:00:00.000Z"));
+
+    process.env.DONATION_CONTRACT_ID = "CDONATIONTEST";
+    process.env.EXECUTOR_SECRET_KEY = Keypair.random().secret();
+    process.env.EXECUTOR_LOW_BALANCE_XLM = "5";
+
+    mockedWithServer.mockResolvedValue({ accountId: () => "G-EXECUTOR" });
+    mockedBalance
+      .mockResolvedValueOnce("10.0000000")
+      .mockResolvedValueOnce("2.5000000")
+      .mockResolvedValueOnce("1.0000000")
+      .mockResolvedValueOnce("20.0000000");
+
+    const executor = new SubscriptionExecutor();
+    executor.start();
+
+    try {
+      await jest.advanceTimersByTimeAsync(0);
+
+      const initial = executorHealth.getHealth();
+      expect(initial.balanceXlm).toBe("10.0000000");
+      expect(initial.lowBalance).toBe(false);
+      expect(initial.balanceCheckedAt).toBe("2026-06-01T00:00:00.000Z");
+      expect(initial.status).toBe("ok");
+      expect(mockedSentryCaptureMessage).not.toHaveBeenCalled();
+
+      // Advance 10 minutes: the balance refresh timer fires and sees balance below threshold.
+      await jest.advanceTimersByTimeAsync(10 * 60_000);
+
+      const drained = executorHealth.getHealth();
+      expect(drained.balanceXlm).toBe("2.5000000");
+      expect(drained.lowBalance).toBe(true);
+      expect(drained.balanceCheckedAt).toBe("2026-06-01T00:10:00.000Z");
+      expect(drained.status).toBe("degraded");
+      expect(mockedSentryCaptureMessage).toHaveBeenCalledTimes(1);
+
+      // Staying below threshold updates balanceCheckedAt without spamming Sentry.
+      await jest.advanceTimersByTimeAsync(10 * 60_000);
+
+      const stillDrained = executorHealth.getHealth();
+      expect(stillDrained.balanceXlm).toBe("1.0000000");
+      expect(stillDrained.lowBalance).toBe(true);
+      expect(stillDrained.balanceCheckedAt).toBe("2026-06-01T00:20:00.000Z");
+      expect(mockedSentryCaptureMessage).toHaveBeenCalledTimes(1);
+
+      // Topping up the executor clears lowBalance and restores status to ok.
+      await jest.advanceTimersByTimeAsync(10 * 60_000);
+
+      const refilled = executorHealth.getHealth();
+      expect(refilled.balanceXlm).toBe("20.0000000");
+      expect(refilled.lowBalance).toBe(false);
+      expect(refilled.balanceCheckedAt).toBe("2026-06-01T00:30:00.000Z");
+      expect(refilled.status).toBe("ok");
+    } finally {
+      executor.stop();
+    }
+
+    // After stop(), advancing time does not trigger further balance reads.
+    const callsAfterStop = mockedBalance.mock.calls.length;
+    await jest.advanceTimersByTimeAsync(20 * 60_000);
+    expect(mockedBalance).toHaveBeenCalledTimes(callsAfterStop);
+  });
+
+  it("keeps the last known balance and stale balanceCheckedAt when a periodic read fails (#670)", async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date("2026-06-01T00:00:00.000Z"));
+
+    process.env.DONATION_CONTRACT_ID = "CDONATIONTEST";
+    process.env.EXECUTOR_SECRET_KEY = Keypair.random().secret();
+
+    mockedWithServer.mockResolvedValue({ accountId: () => "G-EXECUTOR" });
+    mockedBalance
+      .mockResolvedValueOnce("10.0000000")
+      .mockRejectedValueOnce(new Error("RPC unavailable"));
+
+    const executor = new SubscriptionExecutor();
+    executor.start();
+
+    try {
+      await jest.advanceTimersByTimeAsync(0);
+      expect(executorHealth.getHealth().balanceCheckedAt).toBe("2026-06-01T00:00:00.000Z");
+
+      await jest.advanceTimersByTimeAsync(10 * 60_000);
+
+      const afterFailure = executorHealth.getHealth();
+      expect(afterFailure.balanceXlm).toBe("10.0000000");
+      expect(afterFailure.balanceCheckedAt).toBe("2026-06-01T00:00:00.000Z");
+    } finally {
+      executor.stop();
+    }
   });
 });
 

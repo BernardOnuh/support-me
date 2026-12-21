@@ -104,7 +104,7 @@ describe("sendEmail", () => {
     expect(mockedPrisma.emailEvent.create).not.toHaveBeenCalled();
   });
 
-  it("only checks for recent BOUNCED/COMPLAINED events, not all history", async () => {
+  it("only checks for recent BOUNCED/COMPLAINED events using plain equality (#672)", async () => {
     global.fetch = jest.fn().mockResolvedValue({
       ok: true,
       json: async () => ({ id: "resend-456" }),
@@ -115,14 +115,17 @@ describe("sendEmail", () => {
     expect(mockedPrisma.emailEvent.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
-          recipient: { equals: message.to, mode: "insensitive" },
-          type: { in: ["BOUNCED", "COMPLAINED"] },
+          recipient: message.to,
+          OR: [
+            { type: "COMPLAINED" },
+            { type: "BOUNCED", NOT: { bounceType: "Transient" } },
+          ],
         }),
       })
     );
   });
 
-  it("suppresses a mixed-case address case-insensitively (#534)", async () => {
+  it("suppresses a mixed-case address with an indexable normalized equality lookup (#534, #672)", async () => {
     mockedPrisma.emailEvent.findFirst.mockResolvedValue({ id: 1 });
     global.fetch = jest.fn() as unknown as typeof fetch;
 
@@ -131,7 +134,7 @@ describe("sendEmail", () => {
     expect(mockedPrisma.emailEvent.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
-          recipient: { equals: "bob@example.com", mode: "insensitive" },
+          recipient: "bob@example.com",
         }),
       })
     );
@@ -190,5 +193,78 @@ describe("sendEmail", () => {
 
     expect(global.fetch).not.toHaveBeenCalled();
     expect(mockedPrisma.emailEvent.create).not.toHaveBeenCalled();
+  });
+
+  describe("outside production, with RESEND_API_KEY unset (#686)", () => {
+    const originalNodeEnv = process.env.NODE_ENV;
+
+    afterEach(() => {
+      process.env.NODE_ENV = originalNodeEnv;
+    });
+
+    it("includes the message body (e.g. the magic-link URL) in the log line", async () => {
+      process.env.NODE_ENV = "development";
+      delete process.env.RESEND_API_KEY;
+      const writeSpy = jest.spyOn(process.stdout, "write").mockImplementation(() => true);
+
+      await sendEmail(message);
+
+      const logged = writeSpy.mock.calls.map((call) => String(call[0])).join("\n");
+      expect(logged).toContain(message.text);
+      writeSpy.mockRestore();
+    });
+
+    it("does not log the message body when NODE_ENV is production", async () => {
+      process.env.NODE_ENV = "production";
+      delete process.env.RESEND_API_KEY;
+      const writeSpy = jest.spyOn(process.stdout, "write").mockImplementation(() => true);
+
+      await sendEmail(message);
+
+      const logged = writeSpy.mock.calls.map((call) => String(call[0])).join("\n");
+      expect(logged).not.toContain(message.text);
+      writeSpy.mockRestore();
+    });
+  });
+
+  describe("bounce suppression scoping and magic-link bypass (#777)", () => {
+    it("queries only permanent bounces and complaints (excluding transient bounces)", async () => {
+      mockedPrisma.emailEvent.findFirst.mockResolvedValue(null);
+      global.fetch = jest.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({ id: "msg-transient-ok" }),
+      }) as unknown as typeof fetch;
+
+      await sendEmail(message);
+
+      expect(mockedPrisma.emailEvent.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            recipient: message.to,
+            OR: [
+              { type: "COMPLAINED" },
+              { type: "BOUNCED", NOT: { bounceType: "Transient" } },
+            ],
+          }),
+        })
+      );
+      expect(global.fetch).toHaveBeenCalledTimes(1);
+    });
+
+    it("suppresses regular notifications on permanent bounce, but still sends when bypassSuppression is true (magic link)", async () => {
+      mockedPrisma.emailEvent.findFirst.mockResolvedValue({ id: 99 });
+      global.fetch = jest.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({ id: "msg-magic-1" }),
+      }) as unknown as typeof fetch;
+
+      // Regular notification is suppressed
+      await sendEmail(message);
+      expect(global.fetch).not.toHaveBeenCalled();
+
+      // Magic-link email bypasses suppression
+      await sendEmail({ ...message, subject: "Sign in to SupportMe", bypassSuppression: true });
+      expect(global.fetch).toHaveBeenCalledTimes(1);
+    });
   });
 });

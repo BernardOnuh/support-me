@@ -14,11 +14,13 @@ export const JWT_AUDIENCE = "support-me-api";
 const tokenPayloadSchema = z.object({
   id: z.number().int().positive(),
   walletAddress: z.string().nullable().optional().default(null),
+  iat: z.number().int().nonnegative().optional(),
 });
 
 export interface TokenPayload {
   id: number;
   walletAddress: string | null;
+  iat?: number;
 }
 
 /** Sign a token with the pinned algorithm and service-scoped claims. */

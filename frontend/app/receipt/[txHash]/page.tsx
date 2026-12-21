@@ -39,7 +39,9 @@ type ReceiptState =
   | { status: 'unverified'; details: ReceiptDetails };
 
 function formatTimestamp(timestamp: string): string {
-  return new Date(timestamp).toLocaleString('en-US', {
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) return 'Unknown';
+  return date.toLocaleString('en-US', {
     year: 'numeric',
     month: 'long',
     day: 'numeric',
@@ -157,7 +159,7 @@ export default function ReceiptPage({ params }: { params: Promise<{ txHash: stri
         {/* Print-only header */}
         <div className="print-only mb-8 text-center hidden print:block">
           <h1 className="text-2xl font-extrabold text-ink">SupportMe Testnet Donation Receipt</h1>
-          <p className="text-muted font-medium">Generated on {formattedDate}</p>
+          <p className="text-muted font-medium">Donation date: {formattedDate}</p>
         </div>
 
         {/* Receipt card */}

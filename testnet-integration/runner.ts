@@ -12,6 +12,7 @@ import {
   scValToNative,
 } from "@stellar/stellar-sdk";
 import { execSync } from "child_process";
+import * as crypto from "crypto";
 import * as path from "path";
 import * as fs from "fs";
 import {
@@ -156,30 +157,51 @@ function resolveOrDeployContracts(deployer: Keypair): {
     });
   }
 
+  // Both contracts are initialized atomically by their constructors in the
+  // deploy transaction (no separate initialize entrypoints). Pre-compute the
+  // registry contract ID from a random salt so each contract can receive the
+  // other's ID as a constructor argument.
+  const salt = crypto.randomBytes(32).toString("hex");
+  const registryId = execSync(
+    `stellar contract id wasm --salt "${salt}" --source "${deployer.secret()}" --network testnet`,
+    { encoding: "utf-8" },
+  )
+    .trim()
+    .split("\n")
+    .pop()!
+    .trim();
+
+  console.log(`Pre-computed Creator Registry ID: ${registryId}`);
+
   console.log("Deploying donation contract via stellar-cli...");
   const donOutput = execSync(
-    `stellar contract deploy --wasm "${donWasm}" --source "${deployer.secret()}" --network testnet`,
+    `stellar contract deploy --wasm "${donWasm}" --source "${deployer.secret()}" --network testnet -- ` +
+      `--admins '["${deployer.publicKey()}"]' --threshold 1 --timelock_delay 0 ` +
+      `--registry "${registryId}"`,
     { encoding: "utf-8" },
   ).trim();
   const donationId = donOutput.split("\n").pop()!.trim();
 
   console.log(`Deployed Donation Contract: ${donationId}`);
 
-  // The registry has no initialize entrypoint: its constructor runs in the
-  // deploy transaction, so the admin set and donation contract are passed as
-  // constructor arguments (1-of-1 admin, no timelock).
   console.log("Deploying creator_registry contract via stellar-cli...");
   const regOutput = execSync(
-    `stellar contract deploy --wasm "${regWasm}" --source "${deployer.secret()}" --network testnet -- ` +
+    `stellar contract deploy --wasm "${regWasm}" --salt "${salt}" --source "${deployer.secret()}" --network testnet -- ` +
       `--admins '["${deployer.publicKey()}"]' --threshold 1 --timelock_delay 0 ` +
       `--donation_contract "${donationId}"`,
     { encoding: "utf-8" },
   ).trim();
-  const registryId = regOutput.split("\n").pop()!.trim();
+  const actualRegistryId = regOutput.split("\n").pop()!.trim();
 
-  console.log(`Deployed Creator Registry: ${registryId}`);
+  if (actualRegistryId !== registryId) {
+    throw new Error(
+      `Registry ID mismatch: expected ${registryId}, got ${actualRegistryId}`,
+    );
+  }
 
-  return { donationId, registryId };
+  console.log(`Deployed Creator Registry: ${actualRegistryId}`);
+
+  return { donationId, registryId: actualRegistryId };
 }
 
 /**
@@ -204,14 +226,8 @@ export async function runTestnetIntegration(): Promise<void> {
   console.log("\n2. Deploying fresh contracts to Testnet...");
   const { donationId, registryId } = resolveOrDeployContracts(admin);
 
-  console.log("\n3. Initializing contracts...");
-  // Initialize donation contract. The registry needs no call here: it was
-  // configured by its constructor when it was deployed.
-  await sendTransaction(admin, donationId, "initialize", [
-    new Address(admin.publicKey()).toScVal(),
-    new Address(registryId).toScVal(),
-  ]);
-
+  console.log("\n3. Configuring contracts...");
+  // Both contracts were initialized by their constructors at deploy time.
   // Set subscription executor on donation contract
   console.log("Configuring subscription executor...");
   await sendTransaction(admin, donationId, "set_executor", [
@@ -345,8 +361,8 @@ export async function runTestnetIntegration(): Promise<void> {
       ledger: rawEvt.ledger,
       id: rawEvt.id,
       txHash: rawEvt.txHash,
-      topic: rawEvt.topic,
-      value: rawEvt.value,
+      topic: rawEvt.topic.map((t) => t.toXDR("base64")),
+      value: rawEvt.value.toXDR("base64"),
     };
 
     const handled = await sorobanEventListener.processEvent(evtPayload);

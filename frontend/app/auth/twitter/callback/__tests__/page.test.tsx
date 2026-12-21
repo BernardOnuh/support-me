@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
+import { StrictMode } from 'react';
 import TwitterCallbackPage from '../page';
 import { useAuth } from '@/context/AuthContext';
 
@@ -9,6 +10,7 @@ const params = vi.hoisted(() => ({ current: new URLSearchParams() }));
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ replace, push }),
+  usePathname: () => '/auth/twitter/callback',
   useSearchParams: () => params.current,
 }));
 
@@ -87,5 +89,35 @@ describe('TwitterCallbackPage', () => {
     render(<TwitterCallbackPage />);
 
     expect(await screen.findByText('Sign-in link expired')).toBeInTheDocument();
+  });
+
+  it('clears the query string on mount, before verification settles, and still verifies once under Strict Mode', async () => {
+    const completeTwitterLogin = vi.fn().mockReturnValue(new Promise(() => {})); // never settles: simulates a hung request
+    mockUseAuth.mockReturnValue({ completeTwitterLogin } as unknown as ReturnType<typeof useAuth>);
+    params.current = new URLSearchParams({ code: 'abc', state: 'st' });
+    const replaceState = vi.spyOn(window.history, 'replaceState');
+
+    render(
+      <StrictMode>
+        <TwitterCallbackPage />
+      </StrictMode>
+    );
+
+    expect(replaceState).toHaveBeenCalledWith(null, '', '/auth/twitter/callback');
+    expect(completeTwitterLogin).toHaveBeenCalledTimes(1);
+    expect(completeTwitterLogin).toHaveBeenCalledWith('abc', 'st');
+    replaceState.mockRestore();
+  });
+
+  it('clears the query string even when the link is invalid', async () => {
+    mockUseAuth.mockReturnValue({ completeTwitterLogin: vi.fn() } as unknown as ReturnType<typeof useAuth>);
+    params.current = new URLSearchParams({ error: 'secret' });
+    const replaceState = vi.spyOn(window.history, 'replaceState');
+
+    render(<TwitterCallbackPage />);
+
+    await screen.findByText(/./);
+    expect(replaceState).toHaveBeenCalledWith(null, '', '/auth/twitter/callback');
+    replaceState.mockRestore();
   });
 });

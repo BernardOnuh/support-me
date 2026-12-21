@@ -1,4 +1,5 @@
 import { Prisma, Goal, RecurrenceInterval } from "@prisma/client";
+import * as Sentry from "@sentry/node";
 import prisma from "../prisma";
 import { toAmount, MoneyValue } from "../lib/money";
 
@@ -179,13 +180,49 @@ export function formatGoalPeriodAmounts<T extends { raised: MoneyValue; targetAm
   return { ...period, raised: toAmount(period.raised), targetAmount: toAmount(period.targetAmount) };
 }
 
+export interface ResetDueGoalsResult {
+  reset: number;
+  failed: number;
+}
+
+/**
+ * Computes the smallest positive integer `steps` such that
+ * `addIntervals(interval, previousEnd, steps) > now` in O(1) time, even when
+ * `previousEnd` is decades in the past (#775).
+ */
+export function computeStepsToNextPeriod(
+  interval: RecurrenceInterval,
+  previousEnd: Date,
+  now: Date
+): number {
+  if (now.getTime() < previousEnd.getTime()) return 1;
+  if (interval === "WEEKLY") {
+    return Math.floor((now.getTime() - previousEnd.getTime()) / WEEK_MS) + 1;
+  }
+  const monthsDiff =
+    (now.getUTCFullYear() - previousEnd.getUTCFullYear()) * 12 +
+    (now.getUTCMonth() - previousEnd.getUTCMonth());
+  let steps = Math.max(1, monthsDiff);
+  while (addIntervals("MONTHLY", previousEnd, steps) <= now) {
+    steps += 1;
+  }
+  while (steps > 1 && addIntervals("MONTHLY", previousEnd, steps - 1) > now) {
+    steps -= 1;
+  }
+  return steps;
+}
+
 /** Only exported for tests — the scheduler in goalResetScheduler.ts is the real caller. */
-export async function resetDueGoals(now: Date = new Date()): Promise<number> {
+export async function resetDueGoals(now: Date = new Date()): Promise<ResetDueGoalsResult> {
+  // Only ACTIVE recurring goals reset on schedule (#673). A recurring goal the
+  // creator manually marked COMPLETED or EXPIRED via PUT /api/goals/:id must
+  // stay closed rather than being silently reactivated at the next boundary.
   const due = await prisma.goal.findMany({
-    where: { recurring: true, currentPeriodEnd: { lte: now } },
+    where: { recurring: true, status: "ACTIVE", currentPeriodEnd: { lte: now } },
   });
 
   let resetCount = 0;
+  let failedCount = 0;
   for (const goal of due) {
     const previousEnd = goal.currentPeriodEnd;
     if (!previousEnd) continue;
@@ -198,64 +235,72 @@ export async function resetDueGoals(now: Date = new Date()): Promise<number> {
     // The next period ends a whole number of intervals after the previous
     // end, never relative to `now` (the scheduler tick), so the schedule
     // keeps its anchor time. Periods missed while the backend was down are
-    // skipped over. Each candidate is stepped from `previousEnd` directly so
-    // a month clamped to its last day doesn't pull later month ends earlier.
-    let steps = 1;
-    let nextEnd = addIntervals(interval, previousEnd, steps);
-    while (nextEnd <= now) {
-      steps += 1;
-      nextEnd = addIntervals(interval, previousEnd, steps);
-    }
+    // skipped over in O(1) time (#775).
+    const steps = computeStepsToNextPeriod(interval, previousEnd, now);
+    const nextEnd = addIntervals(interval, previousEnd, steps);
     const finishedEnd = addIntervals(interval, previousEnd, steps - 1);
 
-    const didReset = await prisma.$transaction(async (tx) => {
-      // Claim the period with the same due-condition the findMany used
-      // (issue #262): a second scheduler tick that raced this one re-checks
-      // the condition after taking the row lock, finds currentPeriodEnd
-      // already rolled forward, and matches zero rows — the period can't
-      // advance twice. The row lock is held until commit, so no donation
-      // increment can land between reading the final amount below and
-      // zeroing it: a racing donation counts toward either the finished
-      // period or the fresh one, and is never lost.
-      const claimed = await tx.goal.updateMany({
-        where: { id: goal.id, recurring: true, currentPeriodEnd: { lte: now } },
-        data: { currentPeriodEnd: nextEnd },
-      });
-      if (claimed.count === 0) return false;
+    try {
+      const didReset = await prisma.$transaction(async (tx) => {
+        // Claim the period with the same due-condition the findMany used
+        // (issue #262, #673): a second scheduler tick that raced this one — or
+        // a creator closing the goal via PUT /api/goals/:id in the meantime —
+        // causes the re-check after taking the row lock to match zero rows, so
+        // the period can't advance twice and a closed goal is never reactivated.
+        // The row lock is held until commit, so no donation increment can land
+        // between reading the final amount below and zeroing it: a racing
+        // donation counts toward either the finished period or the fresh one,
+        // and is never lost.
+        const claimed = await tx.goal.updateMany({
+          where: { id: goal.id, recurring: true, status: "ACTIVE", currentPeriodEnd: { lte: now } },
+          data: { currentPeriodEnd: nextEnd },
+        });
+        if (claimed.count === 0) return false;
 
-      const finished = await tx.goal.findUnique({ where: { id: goal.id } });
-      if (!finished) return false;
+        const finished = await tx.goal.findUnique({ where: { id: goal.id } });
+        if (!finished) return false;
 
-      // Periods are contiguous: a period starts where the last recorded one
-      // ended. A goal with no history yet (first reset, or reset before
-      // history existed) starts one interval before its end, but never
-      // before the goal was created.
-      const lastPeriod = await tx.goalPeriod.findFirst({
-        where: { goalId: goal.id },
-        orderBy: { end: "desc" },
-      });
-      const oneIntervalBefore = addIntervals(interval, previousEnd, -1);
-      const start =
-        lastPeriod?.end ?? (goal.createdAt > oneIntervalBefore ? goal.createdAt : oneIntervalBefore);
+        // Periods are contiguous: a period starts where the last recorded one
+        // ended. A goal with no history yet (first reset, or reset before
+        // history existed) starts one interval before its end, but never
+        // before the goal was created.
+        const lastPeriod = await tx.goalPeriod.findFirst({
+          where: { goalId: goal.id },
+          orderBy: { end: "desc" },
+        });
+        const oneIntervalBefore = addIntervals(interval, previousEnd, -1);
+        const start =
+          lastPeriod?.end ?? (goal.createdAt > oneIntervalBefore ? goal.createdAt : oneIntervalBefore);
 
-      await tx.goalPeriod.create({
-        data: {
-          goalId: goal.id,
-          start,
-          end: finishedEnd,
-          raised: finished.currentAmount,
-          targetAmount: finished.targetAmount,
-          reached: goalMeetsTarget(finished),
-        },
+        await tx.goalPeriod.create({
+          data: {
+            goalId: goal.id,
+            start,
+            end: finishedEnd,
+            raised: finished.currentAmount,
+            targetAmount: finished.targetAmount,
+            reached: goalMeetsTarget(finished),
+          },
+        });
+        await tx.goal.update({
+          where: { id: goal.id },
+          data: { currentAmount: 0 },
+        });
+        return true;
       });
-      await tx.goal.update({
-        where: { id: goal.id },
-        data: { currentAmount: 0, status: "ACTIVE" },
+      if (didReset) resetCount += 1;
+    } catch (error) {
+      failedCount += 1;
+      console.error(
+        `GoalResetScheduler: failed to reset goal ${goal.id}:`,
+        error instanceof Error ? error.message : String(error)
+      );
+      Sentry.captureException(error, {
+        tags: { component: "GoalResetScheduler" },
+        extra: { goalId: goal.id },
       });
-      return true;
-    });
-    if (didReset) resetCount += 1;
+    }
   }
 
-  return resetCount;
+  return { reset: resetCount, failed: failedCount };
 }

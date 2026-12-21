@@ -5,13 +5,26 @@
 # issues local USDC so the anchor can settle, renders the config templates, and
 # starts the stack. Adapted from stellar/anchor-platform quick-run/ap_start.sh.
 #
-# Requirements: docker (with compose), stellar CLI, node (for issue-usdc.mjs).
+# Requirements: docker (with compose), stellar CLI, node (for issue-usdc.mjs),
+# and frontend dependencies installed (`npm install` in ../frontend), since
+# issue-usdc.mjs resolves @stellar/stellar-sdk from there.
 # Re-runnable: existing keypairs are reused, not regenerated.
 set -e
 
 GREEN='\033[0;32m'; YELLOW='\033[1;33m'; RED='\033[0;31m'; NC='\033[0m'
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
+
+# --- frontend dependencies -------------------------------------------------
+# issue-usdc.mjs resolves @stellar/stellar-sdk from ../frontend, and anchor/
+# has no node_modules of its own. Check before generating or funding any
+# keypairs so a missing install fails here, not halfway through setup.
+if [ ! -d "../frontend/node_modules/@stellar/stellar-sdk" ]; then
+  echo -e "${RED}Error: @stellar/stellar-sdk not found in ../frontend/node_modules.${NC}"
+  echo "Run npm install in frontend/ first, then re-run ./setup.sh:"
+  echo "  (cd ../frontend && npm install)"
+  exit 1
+fi
 
 # --- tool checks ----------------------------------------------------------
 if command -v docker-compose &> /dev/null; then DOCKER_COMPOSE="docker-compose";

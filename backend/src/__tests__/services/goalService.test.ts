@@ -19,7 +19,11 @@ jest.mock("../../prisma", () => {
 
 import { Prisma } from "@prisma/client";
 import prisma from "../../prisma";
-import { applyDonationToGoals, computePeriodEnd, resetDueGoals } from "../../services/goalService";
+jest.mock("@sentry/node", () => ({
+  captureException: jest.fn(),
+}));
+import * as Sentry from "@sentry/node";
+import { applyDonationToGoals, computePeriodEnd, computeStepsToNextPeriod, resetDueGoals } from "../../services/goalService";
 
 const mockedPrisma = prisma as unknown as {
   goal: {
@@ -421,7 +425,7 @@ describe("resetDueGoals", () => {
     createPeriodStore();
   });
 
-  it("resets currentAmount to 0, reactivates, and rolls currentPeriodEnd forward for every due recurring goal", async () => {
+  it("resets currentAmount to 0 and rolls currentPeriodEnd forward for every due ACTIVE recurring goal", async () => {
     const now = new Date("2026-02-01T00:00:00.000Z");
     const rows = createGoalStore([
       {
@@ -432,7 +436,7 @@ describe("resetDueGoals", () => {
         targetAmount: 1000,
         recurring: true,
         recurrenceInterval: "MONTHLY",
-        status: "COMPLETED",
+        status: "ACTIVE",
         currentPeriodEnd: new Date("2026-01-31T00:00:00.000Z"),
       },
     ]);
@@ -440,7 +444,7 @@ describe("resetDueGoals", () => {
     const count = await resetDueGoals(now);
 
     expect(mockedPrisma.goal.findMany).toHaveBeenCalledWith({
-      where: { recurring: true, currentPeriodEnd: { lte: now } },
+      where: { recurring: true, status: "ACTIVE", currentPeriodEnd: { lte: now } },
     });
     // The period is claimed with the same due-condition the findMany used,
     // so a racing scheduler tick that already rolled the period forward
@@ -448,17 +452,145 @@ describe("resetDueGoals", () => {
     // The next end is one calendar month after the previous end (Jan 31 →
     // Feb 28), not one interval after the tick time.
     expect(mockedPrisma.goal.updateMany).toHaveBeenCalledWith({
-      where: { id: 1, recurring: true, currentPeriodEnd: { lte: now } },
+      where: { id: 1, recurring: true, status: "ACTIVE", currentPeriodEnd: { lte: now } },
       data: { currentPeriodEnd: new Date("2026-02-28T00:00:00.000Z") },
     });
     expect(mockedPrisma.goal.update).toHaveBeenCalledWith({
       where: { id: 1 },
-      data: { currentAmount: 0, status: "ACTIVE" },
+      data: { currentAmount: 0 },
     });
-    expect(count).toBe(1);
+    expect(count).toEqual({ reset: 1, failed: 0 });
     expect(rows.get(1)!.currentAmount).toBe(0);
     expect(rows.get(1)!.status).toBe("ACTIVE");
     expect(rows.get(1)!.currentPeriodEnd).toEqual(new Date("2026-02-28T00:00:00.000Z"));
+  });
+
+  it("leaves recurring goals marked COMPLETED or EXPIRED untouched after their period end (#673)", async () => {
+    const now = new Date("2026-02-01T00:00:00.000Z");
+    const dueEnd = new Date("2026-01-31T00:00:00.000Z");
+    const rows = createGoalStore([
+      {
+        id: 1,
+        creatorId: 1,
+        currency: "XLM",
+        currentAmount: 500,
+        targetAmount: 1000,
+        recurring: true,
+        recurrenceInterval: "MONTHLY",
+        status: "COMPLETED",
+        currentPeriodEnd: dueEnd,
+      },
+      {
+        id: 2,
+        creatorId: 1,
+        currency: "XLM",
+        currentAmount: 250,
+        targetAmount: 1000,
+        recurring: true,
+        recurrenceInterval: "WEEKLY",
+        status: "EXPIRED",
+        currentPeriodEnd: dueEnd,
+      },
+      {
+        id: 3,
+        creatorId: 1,
+        currency: "XLM",
+        currentAmount: 300,
+        targetAmount: 1000,
+        recurring: true,
+        recurrenceInterval: "MONTHLY",
+        status: "ACTIVE",
+        currentPeriodEnd: dueEnd,
+      },
+    ]);
+    const periods = createPeriodStore();
+
+    const count = await resetDueGoals(now);
+
+    expect(count).toEqual({ reset: 1, failed: 0 });
+    expect(rows.get(1)!).toMatchObject({
+      status: "COMPLETED",
+      currentAmount: 500,
+      currentPeriodEnd: dueEnd,
+    });
+    expect(rows.get(2)!).toMatchObject({
+      status: "EXPIRED",
+      currentAmount: 250,
+      currentPeriodEnd: dueEnd,
+    });
+    expect(rows.get(3)!).toMatchObject({
+      status: "ACTIVE",
+      currentAmount: 0,
+      currentPeriodEnd: new Date("2026-02-28T00:00:00.000Z"),
+    });
+    expect(periods).toHaveLength(1);
+    expect(periods[0].goalId).toBe(3);
+  });
+
+  it("does not reactivate a recurring goal closed between findMany and the transaction claim (#673)", async () => {
+    const now = new Date("2026-02-01T00:00:00.000Z");
+    const dueEnd = new Date("2026-01-31T00:00:00.000Z");
+    const rows = createGoalStore([
+      {
+        id: 1,
+        creatorId: 1,
+        currency: "XLM",
+        currentAmount: 500,
+        targetAmount: 1000,
+        recurring: true,
+        recurrenceInterval: "MONTHLY",
+        status: "COMPLETED",
+        currentPeriodEnd: dueEnd,
+      },
+      {
+        id: 2,
+        creatorId: 1,
+        currency: "XLM",
+        currentAmount: 250,
+        targetAmount: 1000,
+        recurring: true,
+        recurrenceInterval: "MONTHLY",
+        status: "EXPIRED",
+        currentPeriodEnd: dueEnd,
+      },
+    ]);
+    const periods = createPeriodStore();
+    // Simulate a stale findMany snapshot captured just before the creator
+    // closed both goals via PUT /api/goals/:id.
+    mockedPrisma.goal.findMany.mockResolvedValue([
+      {
+        id: 1,
+        recurring: true,
+        recurrenceInterval: "MONTHLY",
+        currentAmount: 500,
+        status: "ACTIVE",
+        currentPeriodEnd: dueEnd,
+      },
+      {
+        id: 2,
+        recurring: true,
+        recurrenceInterval: "MONTHLY",
+        currentAmount: 250,
+        status: "ACTIVE",
+        currentPeriodEnd: dueEnd,
+      },
+    ]);
+
+    const count = await resetDueGoals(now);
+
+    expect(count).toEqual({ reset: 0, failed: 0 });
+    expect(periods).toHaveLength(0);
+    expect(mockedPrisma.goal.update).not.toHaveBeenCalled();
+    expect(rows.get(1)!).toMatchObject({
+      status: "COMPLETED",
+      currentAmount: 500,
+      currentPeriodEnd: dueEnd,
+    });
+    expect(rows.get(2)!).toMatchObject({
+      status: "EXPIRED",
+      currentAmount: 250,
+      currentPeriodEnd: dueEnd,
+    });
   });
 
   it("advances a goal due 10 minutes ago to exactly one interval after its old end, not after now", async () => {
@@ -488,7 +620,7 @@ describe("resetDueGoals", () => {
 
     const count = await resetDueGoals(now);
 
-    expect(count).toBe(2);
+    expect(count).toEqual({ reset: 2, failed: 0 });
     expect(rows.get(1)!.currentPeriodEnd).toEqual(new Date("2026-03-09T09:00:00.000Z"));
     expect(rows.get(2)!.currentPeriodEnd).toEqual(new Date("2026-04-02T09:00:00.000Z"));
   });
@@ -512,7 +644,7 @@ describe("resetDueGoals", () => {
 
     const count = await resetDueGoals(now);
 
-    expect(count).toBe(1);
+    expect(count).toEqual({ reset: 1, failed: 0 });
     expect(mockedPrisma.goal.updateMany).toHaveBeenCalledTimes(1);
     expect(rows.get(1)!.currentPeriodEnd).toEqual(new Date("2026-03-23T09:00:00.000Z"));
     // One history row covering everything up to the last boundary that passed.
@@ -642,7 +774,7 @@ describe("resetDueGoals", () => {
 
     expect(mockedPrisma.goal.updateMany).not.toHaveBeenCalled();
     expect(mockedPrisma.goal.update).not.toHaveBeenCalled();
-    expect(count).toBe(0);
+    expect(count).toEqual({ reset: 0, failed: 0 });
   });
 
   it("resets multiple due goals independently, using each one's own interval", async () => {
@@ -674,7 +806,7 @@ describe("resetDueGoals", () => {
 
     const count = await resetDueGoals(now);
 
-    expect(count).toBe(2);
+    expect(count).toEqual({ reset: 2, failed: 0 });
     expect(rows.get(1)!.currentPeriodEnd).toEqual(computePeriodEnd("MONTHLY", now));
     expect(rows.get(2)!.currentPeriodEnd).toEqual(computePeriodEnd("WEEKLY", now));
     expect(rows.get(1)!.currentAmount).toBe(0);
@@ -706,14 +838,14 @@ describe("resetDueGoals", () => {
         recurring: true,
         recurrenceInterval: "MONTHLY",
         currentAmount: 500,
-        status: "COMPLETED",
+        status: "ACTIVE",
         currentPeriodEnd: new Date("2026-01-31T00:00:00.000Z"),
       },
     ]);
 
     const count = await resetDueGoals(now);
 
-    expect(count).toBe(0);
+    expect(count).toEqual({ reset: 0, failed: 0 });
     expect(mockedPrisma.goal.updateMany).toHaveBeenCalledTimes(1);
     expect(rows.get(1)!.currentAmount).toBe(42);
     expect(rows.get(1)!.currentPeriodEnd).toEqual(alreadyResetPeriodEnd);
@@ -745,5 +877,85 @@ describe("resetDueGoals", () => {
     expect(rows.get(1)!.status).toBe("COMPLETED");
     expect(finalCompletedGoal).not.toBeNull();
     expect(finalCompletedGoal.status).toBe("COMPLETED");
+  });
+
+  it("isolates per-goal failures so a failing first goal does not block later goals (#775)", async () => {
+    const now = new Date("2026-03-01T00:00:00.000Z");
+    const pastEnd = new Date("2026-02-28T00:00:00.000Z");
+    const rows = createGoalStore([
+      {
+        id: 101,
+        creatorId: 1,
+        currency: "XLM",
+        currentAmount: 10,
+        targetAmount: 100,
+        recurring: true,
+        recurrenceInterval: "MONTHLY",
+        status: "ACTIVE",
+        currentPeriodEnd: pastEnd,
+      },
+      {
+        id: 102,
+        creatorId: 1,
+        currency: "XLM",
+        currentAmount: 25,
+        targetAmount: 100,
+        recurring: true,
+        recurrenceInterval: "MONTHLY",
+        status: "ACTIVE",
+        currentPeriodEnd: pastEnd,
+      },
+      {
+        id: 103,
+        creatorId: 1,
+        currency: "XLM",
+        currentAmount: 50,
+        targetAmount: 100,
+        recurring: true,
+        recurrenceInterval: "WEEKLY",
+        status: "ACTIVE",
+        currentPeriodEnd: pastEnd,
+      },
+    ]);
+
+    const sentryMock = Sentry.captureException as jest.Mock;
+    sentryMock.mockClear();
+    const errSpy = jest.spyOn(console, "error").mockImplementation(() => {});
+    mockedPrisma.goalPeriod.create.mockRejectedValueOnce(
+      new Error("constraint violation on goal 101")
+    );
+
+    try {
+      const result = await resetDueGoals(now);
+
+      expect(result).toEqual({ reset: 2, failed: 1 });
+      // Goal 101 failed before currentAmount was zeroed; goals 102 and 103 both reset!
+      expect(rows.get(101)!.currentAmount).toBe(10);
+      expect(rows.get(102)!.currentAmount).toBe(0);
+      expect(rows.get(103)!.currentAmount).toBe(0);
+      expect(sentryMock).toHaveBeenCalledWith(
+        expect.any(Error),
+        expect.objectContaining({
+          tags: { component: "GoalResetScheduler" },
+          extra: { goalId: 101 },
+        })
+      );
+    } finally {
+      errSpy.mockRestore();
+    }
+  });
+
+  it("computes missed periods in bounded O(1) time even when currentPeriodEnd is 50 years in the past (#775)", () => {
+    const farPast = new Date("1976-01-31T12:00:00.000Z");
+    const now = new Date("2026-03-15T12:00:00.000Z");
+
+    const start = Date.now();
+    const monthlySteps = computeStepsToNextPeriod("MONTHLY", farPast, now);
+    const weeklySteps = computeStepsToNextPeriod("WEEKLY", farPast, now);
+    const elapsedMs = Date.now() - start;
+
+    expect(monthlySteps).toBe(602);
+    expect(weeklySteps).toBeGreaterThan(2600);
+    expect(elapsedMs).toBeLessThan(50);
   });
 });

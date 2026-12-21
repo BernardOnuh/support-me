@@ -153,6 +153,12 @@ describe("GET /api/admin/overview", () => {
         take: 20,
       })
     );
+    expect(mockedPrisma.donation.groupBy).toHaveBeenCalledTimes(2);
+    expect(mockedPrisma.donation.groupBy).toHaveBeenNthCalledWith(2, {
+      where: { verified: true, creatorId: { in: [7, 8] } },
+      by: ["creatorId", "currency"],
+      _sum: { amount: true },
+    });
 
     expect(mockedPrisma.adminAuditLog.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
@@ -185,6 +191,70 @@ describe("GET /api/admin/overview", () => {
         take: 10,
       })
     );
+    // Empty page has no creators, so only the platform-wide currency total runs.
+    expect(mockedPrisma.donation.groupBy).toHaveBeenCalledTimes(1);
+  });
+
+  it("restricts per-creator earnings groupBy to creators on the requested page (#674)", async () => {
+    mockedPrisma.user.count.mockResolvedValue(25);
+    mockedPrisma.creator.count.mockResolvedValue(20);
+    mockedPrisma.donation.groupBy
+      .mockResolvedValueOnce([{ currency: "XLM", _sum: { amount: 900 } }])
+      .mockResolvedValueOnce([{ creatorId: 42, currency: "XLM", _sum: { amount: 25 } }]);
+    mockedPrisma.user.findMany.mockResolvedValue([
+      {
+        id: 21,
+        walletAddress: "GUSER21",
+        createdAt: new Date("2026-04-01T00:00:00Z"),
+        creator: { id: 42, username: "carol", displayName: "Carol" },
+      },
+      {
+        id: 22,
+        walletAddress: "GUSER22",
+        createdAt: new Date("2026-03-01T00:00:00Z"),
+        creator: null,
+      },
+    ]);
+
+    const token = generateToken(1, ADMIN_WALLET);
+    const res = await request(app)
+      .get("/api/admin/overview?page=2&limit=2")
+      .set("Authorization", `Bearer ${token}`);
+
+    expect(res.status).toBe(200);
+    expect(mockedPrisma.donation.groupBy).toHaveBeenCalledTimes(2);
+    expect(mockedPrisma.donation.groupBy).toHaveBeenNthCalledWith(2, {
+      where: { verified: true, creatorId: { in: [42] } },
+      by: ["creatorId", "currency"],
+      _sum: { amount: true },
+    });
+    expect(res.body.users[0].earningsByCurrency).toEqual({ XLM: 25 });
+    expect(res.body.users[1].earningsByCurrency).toEqual({});
+  });
+
+  it("skips per-creator earnings groupBy when no users on the page have creator profiles (#674)", async () => {
+    mockedPrisma.user.count.mockResolvedValue(2);
+    mockedPrisma.creator.count.mockResolvedValue(1);
+    mockedPrisma.donation.groupBy.mockResolvedValueOnce([
+      { currency: "XLM", _sum: { amount: 100 } },
+    ]);
+    mockedPrisma.user.findMany.mockResolvedValue([
+      {
+        id: 10,
+        walletAddress: "GUSER10",
+        createdAt: new Date("2026-04-01T00:00:00Z"),
+        creator: null,
+      },
+    ]);
+
+    const token = generateToken(1, ADMIN_WALLET);
+    const res = await request(app)
+      .get("/api/admin/overview?page=1&limit=10")
+      .set("Authorization", `Bearer ${token}`);
+
+    expect(res.status).toBe(200);
+    expect(mockedPrisma.donation.groupBy).toHaveBeenCalledTimes(1);
+    expect(res.body.users[0].earningsByCurrency).toEqual({});
   });
 });
 

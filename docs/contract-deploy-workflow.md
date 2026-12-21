@@ -168,7 +168,18 @@ Use `scripts/testnet-setup-tokens.sh` (or `make setup-tokens`):
 make setup-tokens
 ```
 
-This deploys or resolves the Stellar Asset Contract (SAC) for native XLM and configured USDC (`GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA`), adds them to the donation contract's allowlist via `add_allowed_token`, and verifies them using `is_token_allowed`.
+The script resolves the Stellar Asset Contract (SAC) IDs for native XLM,
+USDC (using the default Testnet issuer unless overridden by `USDC_ISSUER`),
+and optionally USDT when `USDT_ISSUER` is set. It deploys missing SACs and
+uses `add_allowed_token` for tokens that still need to be allowlisted. Each
+configured token must return `true` from `is_token_allowed` before the script
+writes its code, issuer (for issued assets), and SAC ID to
+`deployments/testnet.json`. Running the script again reuses the existing SACs
+and allowlist entries.
+
+The direct setter requires threshold 1 and a zero timelock. For governed
+deployments, execute an `AddAllowedToken` proposal for each missing entry
+before running the script to verify and record the entries.
 
 To verify token allowlist consistency against `frontend/lib/assets.ts`:
 ```bash
