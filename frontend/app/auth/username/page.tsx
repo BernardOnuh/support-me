@@ -6,7 +6,6 @@ import { useAuth } from '@/context/AuthContext';
 import { ProtectedRoute } from '@/components/ProtectedRoute';
 import { API_URL } from '@/lib/api';
 import { getSiteUrl } from '@/lib/siteUrl';
-import { SITE_URL } from '@/lib/site';
 
 export default function CreateUsernamePage() {
   const siteUrl = getSiteUrl();

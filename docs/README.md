@@ -24,6 +24,7 @@ document under `docs/`, add a link to it here.
   demo.
 - [Architecture overview](architecture.md): components, data flow and how the
   frontend, backend and contracts fit together.
+- [Architecture details](arch.md): extended architecture notes and diagrams.
 
 ## Backend & API
 
@@ -70,6 +71,7 @@ document under `docs/`, add a link to it here.
 - [Onboarding flow for new creators](design/onboarding-flow.md)
 - [Custom profile themes](design/profile-themes.md)
 - [WCAG 2.1 AA accessibility audit](accessibility-audit.md)
+- [WCAG 2.1 AA audit and remediation report](access.md)
 
 ## Security
 

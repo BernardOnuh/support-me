@@ -5,7 +5,6 @@ import CreatorProfileClient from './CreatorProfileClient';
 import { fetchCreatorSummary, type CreatorSummary } from './creator-summary';
 import { DEFAULT_LOCALE, LOCALE_COOKIE_NAME, isSupportedLocale, type Locale } from '@/lib/locale';
 import { profileUrl } from '@/lib/siteUrl';
-import { SITE_URL } from '@/lib/site';
 
 type ParamsPromise = Promise<{ username: string }>;
 

@@ -7,7 +7,6 @@ import { ThemeProvider } from "@/context/ThemeContext";
 import { AppToaster } from "@/components/AppToaster";
 import { OfflineBanner } from "@/components/OfflineBanner";
 import { getSiteUrl } from "@/lib/siteUrl";
-import { SITE_URL as baseUrl } from "@/lib/site";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",

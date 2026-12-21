@@ -5,7 +5,6 @@ import { QRCodeCanvas } from 'qrcode.react';
 import { toast } from 'sonner';
 import { downloadBlob } from '@/lib/download';
 import { profileUrl as buildProfileUrl } from '@/lib/siteUrl';
-import { SITE_URL } from '@/lib/site';
 
 interface ShareCardCreator {
   username: string;

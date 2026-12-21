@@ -20,7 +20,6 @@ import { formatUsd } from '@/lib/prices';
 import { availableAssetCodes, getAsset } from '@/lib/assets';
 import { ShareModal } from '@/components/ShareModal';
 import { fundWithFriendbot } from '@/lib/contract';
-import { horizonServer } from '@/lib/stellarNetwork';
 import { profileUrl as buildProfileUrl } from '@/lib/siteUrl';
 import { formatBalance, loadBalances as loadBalancesFor, type Balances } from '@/lib/balances';
 

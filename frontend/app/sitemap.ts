@@ -1,6 +1,5 @@
 import type { MetadataRoute } from 'next';
 import { getSiteUrl } from '@/lib/siteUrl';
-import { SITE_URL as baseUrl } from '@/lib/site';
 
 // A fixed lastmod for static pages keeps the sitemap stable across requests
 // instead of changing on every render. Kept in sync with the backend sitemap's

@@ -1,7 +1,7 @@
 import { Router, Response, Request } from "express";
 import { Prisma } from "@prisma/client";
 import prisma from "../prisma";
-import { authMiddleware, AuthRequest, forgetUser } from "../middleware/auth";
+import { authMiddleware, authMiddlewareAllowDeleted, AuthRequest, forgetUser } from "../middleware/auth";
 import { asyncHandler } from "../middleware/asyncHandler";
 import { validate } from "../middleware/validate";
 import { deleteAccountSchema } from "../schemas/account";
@@ -230,7 +230,7 @@ router.get(
 
 router.post(
   "/delete",
-  authMiddleware,
+  authMiddlewareAllowDeleted,
   rateLimit(
     deleteRateLimiter,
     (req) => {

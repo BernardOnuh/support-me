@@ -5,7 +5,6 @@ import { QRCodeCanvas, QRCodeSVG } from 'qrcode.react';
 import { notify } from '@/lib/notify';
 import { downloadBlob } from '@/lib/download';
 import { profileUrl as buildProfileUrl } from '@/lib/siteUrl';
-import { SITE_URL } from '@/lib/site';
 
 interface QrCodeCardCreator {
   username: string;
