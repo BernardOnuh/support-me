@@ -1,8 +1,9 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { useFocusTrap } from '@/lib/useFocusTrap';
 import { HugeiconsIcon } from '@hugeicons/react';
 import {
   GridViewIcon,
@@ -50,6 +51,19 @@ const ALL_LINKS = [...PRIMARY_LINKS, ...SECONDARY_LINKS];
 export function AppNav() {
   const pathname = usePathname();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const drawerRef = useRef<HTMLDivElement | null>(null);
+
+  // Close the drawer on route change (a Link navigation that doesn't go
+  // through the drawer's own onClick, e.g. browser back/forward).
+  useEffect(() => {
+    setMobileMenuOpen(false);
+  }, [pathname]);
+
+  useFocusTrap({
+    active: mobileMenuOpen,
+    containerRef: drawerRef,
+    onEscape: () => setMobileMenuOpen(false),
+  });
 
   const primaryMobileLinks = ALL_LINKS.filter((link) =>
     ['/app', '/dashboard', '/discover', '/activity'].includes(link.href)
@@ -112,7 +126,7 @@ export function AppNav() {
 
         {/* Mobile Drawer / Dropdown Menu */}
         {mobileMenuOpen && (
-          <div id="mobile-menu-drawer" data-testid="mobile-menu" className="sm:hidden border-t-4 border-ink bg-background px-4 py-4 space-y-2 pb-20">
+          <div ref={drawerRef} id="mobile-menu-drawer" data-testid="mobile-menu" className="sm:hidden border-t-4 border-ink bg-background px-4 py-4 space-y-2 pb-20">
             {ALL_LINKS.map((link) => {
               const active = pathname === link.href;
               return (

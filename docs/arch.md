@@ -95,7 +95,7 @@ graph TB
     Wallets Kit, and calls the `donation` contract directly
     (`lib/contract.js`: simulate → sign → submit → poll for confirmation).
   - Supports multiple donation assets (XLM + USDC) via a client-side asset
-    registry (`lib/assets.js`) that resolves each asset's Stellar Asset
+    registry (`lib/assets.ts`) that resolves each asset's Stellar Asset
     Contract id for the `donation` contract's generic `token` parameter — no
     contract change required.
   - Integrates a Stellar **anchor** for fiat cash-out (`lib/anchor.js`): the

@@ -694,8 +694,8 @@ npm run test:e2e
 - **Dependency Review**: On pull requests, GitHub's Dependency Review Action fails the check if the
   dependency changes in that PR introduce a new high-severity (or above) vulnerability; it does not
   re-flag vulnerabilities that already exist in `main`'s dependency tree.
-- **Type Drift**: Runs `scripts/check-contract-event-drift.js` to verify that contract event structs
-  match `docs/architecture/contract-events.md`.
+- **Type Drift**: Runs `scripts/check-contract-types.mjs` to verify that contract event structs
+  match `docs/architecture/contract-events.md` and their off-chain mirrors.
 - **All tests passed**: A single job depending on all the above to provide a unified 'all green' status for branch protection.
   The backend job does use a live Postgres service container (for migrations and integration tests),
   but no job requires real secrets — all credentials are the service container's local defaults.

@@ -181,7 +181,7 @@ The direct setter requires threshold 1 and a zero timelock. For governed
 deployments, execute an `AddAllowedToken` proposal for each missing entry
 before running the script to verify and record the entries.
 
-To verify token allowlist consistency against `frontend/lib/assets.js`:
+To verify token allowlist consistency against `frontend/lib/assets.ts`:
 ```bash
 make check-tokens
 ```

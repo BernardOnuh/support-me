@@ -3,6 +3,8 @@ import { assetCode, txHash } from "./common";
 
 export const listWithdrawalsQuerySchema = z.object({
   creatorUsername: z.string().optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
 });
 
 // The SEP-24 withdraw transaction statuses this app's anchor integration can

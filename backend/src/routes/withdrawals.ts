@@ -13,23 +13,44 @@ router.get(
   authMiddleware,
   validate({ query: listWithdrawalsQuerySchema }),
   asyncHandler(async (req: AuthRequest, res) => {
-    const { creatorUsername } = req.query as { creatorUsername?: string };
+    const { creatorUsername, page, limit } = req.query as unknown as {
+      creatorUsername?: string;
+      page: number;
+      limit: number;
+    };
 
     if (!req.user) {
       throw new UnauthorizedError("User not authenticated");
     }
 
-    const withdrawals = await prisma.withdrawal.findMany({
-      orderBy: { createdAt: "desc" },
-      where: {
-        creator: {
-          userId: req.user.id,
-          ...(creatorUsername ? { username: creatorUsername } : {}),
-        },
+    const where = {
+      creator: {
+        userId: req.user.id,
+        ...(creatorUsername ? { username: creatorUsername } : {}),
+      },
+    };
+
+    const [items, total] = await Promise.all([
+      prisma.withdrawal.findMany({
+        orderBy: { createdAt: "desc" },
+        where,
+        skip: (page - 1) * limit,
+        take: limit,
+      }),
+      prisma.withdrawal.count({ where }),
+    ]);
+
+    const totalPages = Math.ceil(total / limit);
+    return res.json({
+      items,
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages,
+        nextCursor: page < totalPages ? String(page + 1) : null,
       },
     });
-
-    return res.json(withdrawals);
   })
 );
 
