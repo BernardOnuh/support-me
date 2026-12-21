@@ -480,7 +480,6 @@ export default function SettingsPage() {
                       width={80}
                       height={80}
                       className="w-full h-full object-cover"
-                      unoptimized
                     />
                   ) : (
                     <span className="text-2xl font-extrabold text-muted">
