@@ -705,7 +705,9 @@ impl CreatorRegistryContract {
             | AdminAction::AddAllowedToken(_)
             | AdminAction::RemoveAllowedToken(_)
             | AdminAction::SetMinDonation(_)
-            | AdminAction::SetMaxDonation(_) => {
+            | AdminAction::SetMaxDonation(_)
+            | AdminAction::SetTokenMinDonation(_, _)
+            | AdminAction::SetTokenMaxDonation(_, _) => {
                 soroban_sdk::panic_with_error!(&env, RegistryError::UnsupportedAction);
             }
         }
@@ -1046,7 +1048,9 @@ impl CreatorRegistryContract {
             | AdminAction::AddAllowedToken(_)
             | AdminAction::RemoveAllowedToken(_)
             | AdminAction::SetMinDonation(_)
-            | AdminAction::SetMaxDonation(_) => {}
+            | AdminAction::SetMaxDonation(_)
+            | AdminAction::SetTokenMinDonation(_, _)
+            | AdminAction::SetTokenMaxDonation(_, _) => {}
         }
     }
 
@@ -1067,6 +1071,8 @@ impl CreatorRegistryContract {
             | AdminAction::RemoveAllowedToken(_)
             | AdminAction::SetMinDonation(_)
             | AdminAction::SetMaxDonation(_)
+            | AdminAction::SetTokenMinDonation(_, _)
+            | AdminAction::SetTokenMaxDonation(_, _)
             | AdminAction::SetRegistry(_) => false,
         }
     }

@@ -114,6 +114,10 @@ while the contract is paused.
 | `get_min_donation(env)` | `i128` |
 | `set_max_donation(env, max_amount: i128)` | none |
 | `get_max_donation(env)` | `i128` |
+| `set_token_min_donation(env, token: Address, min_amount: i128)` | none |
+| `set_token_max_donation(env, token: Address, max_amount: i128)` | none |
+| `get_min_donation_for(env, token: Address)` | `i128` (effective minimum for the token) |
+| `get_max_donation_for(env, token: Address)` | `i128` (effective maximum for the token) |
 
 #### Multi-sig proposals
 | Method | Returns |

@@ -44,6 +44,18 @@ The following actions are supported exclusively by the `donation` contract (and 
 - `RemoveAllowedToken(Address)`: Removes a token from the allowlist. JSON: `{"RemoveAllowedToken": "<TOKEN_ADDRESS>"}`
 - `SetMinDonation(i128)`: Sets the minimum donation guardrail in stroops (0 disables). JSON: `{"SetMinDonation": 10000000}`
 - `SetMaxDonation(i128)`: Sets the maximum donation guardrail in stroops (0 disables). JSON: `{"SetMaxDonation": 1000000000}`
+- `SetTokenMinDonation(Address, i128)` / `SetTokenMaxDonation(Address, i128)`: Sets the minimum / maximum donation for one token, in that token's smallest unit. JSON: `{"SetTokenMinDonation": ["<TOKEN_ADDRESS>", 10000000]}`. See "Per-token donation limits" below.
+
+#### Per-token donation limits (#653)
+
+`SetMinDonation` / `SetMaxDonation` set a single **global default** that applies to every allowlisted token. Tokens differ in decimals and value, so a single number is rarely right for all of them; `SetTokenMinDonation` / `SetTokenMaxDonation` (and the direct `set_token_min_donation` / `set_token_max_donation` for 1-of-1, zero-timelock deployments) store an override per token under the key `(MIN_DONATION_KEY | MAX_DONATION_KEY, token)`. They are new `AdminAction` variants appended to the enum, rather than a payload change to `SetMinDonation`, so existing variant discriminants and proposals already in storage keep decoding.
+
+- **Precedence**: `donate`, `subscribe` and `charge_subscription` enforce the token's override if it has one, otherwise the global value. The effective value is readable with `get_min_donation_for(token)` / `get_max_donation_for(token)`.
+- **Clearing an override**: set it to `0`. The token then follows the global value again. (A zero override cannot mean "no limit" for a token while a global limit exists; lower or zero the global value and set per-token limits on the other tokens instead.)
+- **Invariant**: a per-token update is rejected with `InvalidDonationLimits` if it would leave that token's effective minimum above its effective maximum (the override, else the global value, on each side). This is checked when proposing and again at execution. Changing a global value is only checked against the other global value, so lowering the global maximum below a token's own minimum override (with no maximum override) makes that token unusable until corrected; check `get_min_donation_for` / `get_max_donation_for` for each token after a global change.
+- **Existing subscriptions**: behave as with the global limits (#465): a charge that no longer fits the token's limits fails with `ChargeError::AmountOutOfBounds`.
+- **Events**: per-token changes emit `TokenMinDonationChangedEvent` (`tok_min`) / `TokenMaxDonationChangedEvent` (`tok_max`) with the token as a topic. The global `min_don` / `max_don` events are unchanged. See `docs/architecture/contract-events.md`.
+- **Migration from the global values**: nothing is required. Existing deployments keep their global limits, which remain the fallback for every token, and no storage migration or upgrade step is needed. To move to per-token limits, propose `SetTokenMinDonation` / `SetTokenMaxDonation` for each token that needs its own bound, verify with `get_min_donation_for` / `get_max_donation_for`, then set the global values to `0` once every allowlisted token has an override (or keep them as the default for tokens added later). The registry rejects these actions with `UnsupportedAction`.
 
 ### Creator Registry Username Revocation
 
@@ -96,6 +108,8 @@ The action is checked against the contract's current state before it is stored, 
 | `RemoveAdmin(a)` | the remaining admins would be fewer than the threshold | `ThresholdExceedsAdmins` |
 | `SetMinDonation(x)` / `SetMaxDonation(x)` (donation only) | `x` is negative | `InvalidAmount` |
 | `SetMinDonation(x)` / `SetMaxDonation(x)` (donation only) | the new bound would put the minimum above a non-zero maximum | `InvalidDonationLimits` |
+| `SetTokenMinDonation(t, x)` / `SetTokenMaxDonation(t, x)` (donation only) | `x` is negative | `InvalidAmount` |
+| `SetTokenMinDonation(t, x)` / `SetTokenMaxDonation(t, x)` (donation only) | the token's effective minimum would exceed its effective maximum | `InvalidDonationLimits` |
 | `SetTimelockDelay(x)` | `x` is longer than the 7-day proposal lifetime (`ADMIN_PROPOSAL_TTL_SECONDS`) | `InvalidTimelockDelay` |
 
 Execution still enforces these conditions, because the admin set, threshold, donation limits or proposal lifetime can change while a proposal waits. An `AddAdmin` or `RemoveAdmin` that would change nothing by then fails with `AdminAlreadyExists`, `AdminNotFound` or (for `AddAdmin` when other proposals already filled the set) `TooManyAdmins` and stays unexecuted, so it can be cancelled.

@@ -245,6 +245,15 @@ pub enum AdminAction {
     /// proposals. Validated against `ADMIN_PROPOSAL_TTL_SECONDS` so a proposal
     /// can still be executed before it expires.
     SetTimelockDelay(u64),
+    /// Sets the minimum donation for one token (#653), in that token's
+    /// smallest unit. Overrides the global `SetMinDonation` value for that
+    /// token; zero clears the override so the token falls back to the global
+    /// value. Appended (not a payload change to `SetMinDonation`) so existing
+    /// variant discriminants and in-flight proposals stay decodable.
+    SetTokenMinDonation(Address, i128),
+    /// Sets the maximum donation for one token (#653); same override and
+    /// clearing semantics as `SetTokenMinDonation`.
+    SetTokenMaxDonation(Address, i128),
 }
 
 /// Proposal for sensitive multi-signature administrative changes.
