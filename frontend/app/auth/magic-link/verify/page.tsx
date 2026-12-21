@@ -1,7 +1,7 @@
 'use client';
 
 import { Suspense, useEffect, useRef, useState } from 'react';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import { TipJarLoader } from '@/components/TipJarLoader';
 import { ThemeToggle } from '@/components/ThemeToggle';
@@ -35,12 +35,15 @@ const MISSING_TOKEN_ERROR: WalletConnectErrorData = {
 
 function MagicLinkVerifyContent() {
   const router = useRouter();
+  const pathname = usePathname();
   const searchParams = useSearchParams();
   const { verifyMagicLink } = useAuth();
   const [verifyError, setVerifyError] = useState<WalletConnectErrorData | null>(null);
   const attempted = useRef(false);
 
-  const token = searchParams.get('token');
+  // Captured once on first render: the effect below strips the query string
+  // from the address bar, after which useSearchParams() no longer has it.
+  const [token] = useState(() => searchParams.get('token'));
   // A pure function of the URL - derived directly during render rather than
   // via setState in the effect below, since there is nothing asynchronous
   // about a missing query param.
@@ -48,6 +51,11 @@ function MagicLinkVerifyContent() {
   const error = paramsError ?? verifyError;
 
   useEffect(() => {
+    // Drop the single-use token from the address bar, history and screenshots
+    // right away - before the network request, and whether or not it succeeds.
+    // Idempotent, so the Strict Mode double effect is harmless.
+    window.history.replaceState(null, '', pathname);
+
     // Same Strict-Mode-safe single-attempt guard as the Twitter callback:
     // the token is single-use, so a second verify call would only fail.
     if (attempted.current || paramsError || !token) return;
@@ -60,7 +68,7 @@ function MagicLinkVerifyContent() {
       .catch((err) => {
         setVerifyError(describeMagicLinkError(err));
       });
-  }, [token, paramsError, verifyMagicLink, router]);
+  }, [token, paramsError, verifyMagicLink, router, pathname]);
 
   if (error) {
     return (

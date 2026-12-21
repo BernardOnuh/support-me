@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
+import { StrictMode } from 'react';
 import MagicLinkVerifyPage from '../page';
 import { useAuth } from '@/context/AuthContext';
 
@@ -9,6 +10,7 @@ const params = vi.hoisted(() => ({ current: new URLSearchParams() }));
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ replace, push }),
+  usePathname: () => '/auth/magic-link/verify',
   useSearchParams: () => params.current,
 }));
 
@@ -84,5 +86,35 @@ describe('MagicLinkVerifyPage', () => {
     render(<MagicLinkVerifyPage />);
 
     expect(await screen.findByText('Link expired')).toBeInTheDocument();
+  });
+
+  it('clears the query string on mount, before verification settles, and still verifies once under Strict Mode', async () => {
+    const verifyMagicLink = vi.fn().mockReturnValue(new Promise(() => {})); // never settles: simulates a hung request
+    mockUseAuth.mockReturnValue({ verifyMagicLink } as unknown as ReturnType<typeof useAuth>);
+    params.current = new URLSearchParams({ token: 'the-token' });
+    const replaceState = vi.spyOn(window.history, 'replaceState');
+
+    render(
+      <StrictMode>
+        <MagicLinkVerifyPage />
+      </StrictMode>
+    );
+
+    expect(replaceState).toHaveBeenCalledWith(null, '', '/auth/magic-link/verify');
+    expect(verifyMagicLink).toHaveBeenCalledTimes(1);
+    expect(verifyMagicLink).toHaveBeenCalledWith('the-token');
+    replaceState.mockRestore();
+  });
+
+  it('clears the query string even when the link is invalid', async () => {
+    mockUseAuth.mockReturnValue({ verifyMagicLink: vi.fn() } as unknown as ReturnType<typeof useAuth>);
+    params.current = new URLSearchParams({ x: 'secret' });
+    const replaceState = vi.spyOn(window.history, 'replaceState');
+
+    render(<MagicLinkVerifyPage />);
+
+    await screen.findByText(/./);
+    expect(replaceState).toHaveBeenCalledWith(null, '', '/auth/magic-link/verify');
+    replaceState.mockRestore();
   });
 });
