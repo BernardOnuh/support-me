@@ -448,7 +448,13 @@ impl CreatorRegistryContract {
         assert!(!proposal.cancelled, "proposal already cancelled");
         extend_instance_ttl(&env);
 
-        if caller != proposal.proposer {
+        if caller == proposal.proposer {
+            // A removed admin must not be able to cancel a proposal they
+            // created during a previous membership (#647).
+            if !Self::is_admin(env.clone(), caller.clone()) {
+                soroban_sdk::panic_with_error!(&env, RegistryError::Unauthorized);
+            }
+        } else {
             assert!(
                 Self::is_admin(env.clone(), caller.clone()),
                 "only the proposer or an admin can cancel a proposal"
