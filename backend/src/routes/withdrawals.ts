@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { Prisma } from "@prisma/client";
 import prisma from "../prisma";
 import { authMiddleware, AuthRequest } from "../middleware/auth";
 import { asyncHandler } from "../middleware/asyncHandler";
@@ -102,19 +103,33 @@ router.post(
     // Any other status (`error`, `refunded`, etc.) is stored as reported.
     const storedStatus = status === "completed" ? "pending_anchor" : status;
 
-    const withdrawal = await prisma.withdrawal.create({
-      data: {
-        creatorId: creator.id,
-        amountIn,
-        amountOut,
-        fee,
-        currency,
-        anchorTxId,
-        stellarTxId,
-        status: storedStatus,
-        verified: false,
-      },
-    });
+    let withdrawal;
+    try {
+      withdrawal = await prisma.withdrawal.create({
+        data: {
+          creatorId: creator.id,
+          amountIn,
+          amountOut,
+          fee,
+          currency,
+          anchorTxId,
+          stellarTxId,
+          status: storedStatus,
+          verified: false,
+        },
+      });
+    } catch (error) {
+      // A concurrent completion callback for the same anchor transaction can
+      // pass the findUnique above and lose the (creatorId, anchorTxId) unique
+      // race. Replay the winner's row so the endpoint stays idempotent.
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+        const winner = await prisma.withdrawal.findUnique({
+          where: { creatorId_anchorTxId: { creatorId: creator.id, anchorTxId } },
+        });
+        if (winner) return res.status(200).json(winner);
+      }
+      throw error;
+    }
 
     return res.status(201).json(withdrawal);
   })
