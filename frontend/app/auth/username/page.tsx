@@ -119,6 +119,7 @@ export default function CreateUsernamePage() {
                   value={displayName}
                   onChange={(e) => setDisplayName(e.target.value)}
                   placeholder="Your Name"
+                  maxLength={80}
                   className="input-brutal"
                 />
               </div>

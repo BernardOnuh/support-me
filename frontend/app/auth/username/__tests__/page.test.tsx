@@ -90,6 +90,12 @@ describe('CreateUsernamePage', () => {
     expect(input).toHaveValue('abcdefghijklmnopqrstuvwxyz0123');
   });
 
+  it('caps the display name input at 80 characters', () => {
+    render(<CreateUsernamePage />);
+
+    expect(screen.getByLabelText(/display name/i)).toHaveAttribute('maxLength', '80');
+  });
+
   it('rejects usernames longer than 30 characters before submit', async () => {
     const user = userEvent.setup();
     render(<CreateUsernamePage />);
@@ -165,6 +171,43 @@ describe('CreateUsernamePage', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'This username is reserved and cannot be used'
     );
+  });
+
+  it('shows a friendly message when the error response is not JSON (#694)', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: false,
+        status: 502,
+        json: async () => {
+          throw new SyntaxError('Unexpected token < in JSON at position 0');
+        },
+      }) as unknown as Response)
+    );
+    const user = userEvent.setup();
+    render(<CreateUsernamePage />);
+
+    await user.type(screen.getByLabelText('Username'), 'creator');
+    await user.click(screen.getByRole('button', { name: /create profile/i }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Failed to create username');
+  });
+
+  it('creates the profile after a reload without an in-memory token (#694)', async () => {
+    mockUseAuth.mockReturnValue({ ...authMock(), token: null });
+    const fetchMock = mockFetch(true);
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+    render(<CreateUsernamePage />);
+
+    await user.type(screen.getByLabelText('Username'), 'creator');
+    await user.click(screen.getByRole('button', { name: /create profile/i }));
+
+    await waitFor(() => expect(push).toHaveBeenCalledWith('/app'));
+
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(init.credentials).toBe('include');
+    expect(init.headers).not.toHaveProperty('Authorization');
   });
 
   it('creates the username and routes to /app on success', async () => {
