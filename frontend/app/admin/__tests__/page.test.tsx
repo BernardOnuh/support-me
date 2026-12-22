@@ -131,6 +131,33 @@ describe('AdminPage overview (#460)', () => {
     await waitFor(() => expect(screen.getByText(/120\.50/)).toBeInTheDocument());
   });
 
+  it('loads the overview after a reload when the in-memory token is null (#692)', async () => {
+    authState.token = null;
+    await renderAdminPage();
+
+    await waitFor(() => expect(screen.getByText('Admin')).toBeInTheDocument());
+    expect(fetch).toHaveBeenCalledWith(
+      expect.stringContaining('/api/admin/overview'),
+      expect.objectContaining({ credentials: 'include' })
+    );
+    const init = (vi.mocked(fetch).mock.calls[0][1] ?? {}) as RequestInit;
+    expect(init.headers ?? {}).not.toHaveProperty('Authorization');
+    expect(screen.getByText('12')).toBeInTheDocument();
+    expect(screen.getByText('5')).toBeInTheDocument();
+  });
+
+  it('shows a sign-in-again message on 401 instead of zeroed stats (#692)', async () => {
+    authState.token = null;
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 401 })));
+    await renderAdminPage();
+
+    await waitFor(() =>
+      expect(screen.getByText('Your session has expired. Please sign in again.')).toBeInTheDocument()
+    );
+    expect(screen.queryByText('Sign-ups')).not.toBeInTheDocument();
+    expect(screen.queryByText('No users yet.')).not.toBeInTheDocument();
+  });
+
   it('renders the users table with names, short wallets and earnings', async () => {
     await renderAdminPage();
 

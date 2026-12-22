@@ -82,13 +82,20 @@ export default function AdminPage() {
 
   useEffect(() => {
     const fetchOverview = async () => {
-      if (!user || !token || !isAdmin) {
+      // The session cookie authenticates this request after a reload, when the
+      // in-memory token is null. Only skip when we know the caller is not an
+      // admin at all (#692).
+      if (!user || !isAdmin) {
         setLoading(false);
         return;
       }
       setLoading(true);
+      setError('');
       try {
         const res = await apiFetch('/api/admin/overview', { token });
+        if (res.status === 401) {
+          throw new Error('Your session has expired. Please sign in again.');
+        }
         if (!res.ok) {
           throw new Error(await readApiError(res, 'Failed to load admin overview'));
         }
@@ -144,6 +151,25 @@ export default function AdminPage() {
     );
   }
 
+  // A failed request must not fall through to a zeroed dashboard: after a
+  // reload without a valid session the API returns 401 and the admin should
+  // see the error (and sign-in prompt) instead of "0 sign-ups" (#692).
+  if (error) {
+    return (
+      <ProtectedRoute>
+        <div className="min-h-screen bg-background">
+          <AppNav />
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
+            <h1 className="text-4xl font-extrabold text-ink tracking-tight mb-8">Admin</h1>
+            <div role="alert" className="card-brutal bg-brand-pink p-4 text-ink font-bold">
+              {error}
+            </div>
+          </div>
+        </div>
+      </ProtectedRoute>
+    );
+  }
+
   return (
     <ProtectedRoute>
       <div className="min-h-screen bg-background">
@@ -155,10 +181,6 @@ export default function AdminPage() {
               View audit log
             </Link>
           </div>
-
-          {error && (
-            <div className="card-brutal bg-brand-pink p-4 mb-6 text-ink font-bold">{error}</div>
-          )}
 
           {/* Headline stats */}
           <div className="grid md:grid-cols-3 gap-6 mb-8">

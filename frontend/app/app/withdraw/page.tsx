@@ -183,11 +183,6 @@ export default function WithdrawPage() {
       setError('You need a creator profile to withdraw. Create one in settings.');
       return;
     }
-    if (!token) {
-      setError('Not authenticated. Please sign in again.');
-      return;
-    }
-
     setStage('processing');
 
     const anchorTxId = `PL-${Date.now().toString(36).toUpperCase()}`;
@@ -208,6 +203,9 @@ export default function WithdrawPage() {
         }),
       });
 
+      if (res.status === 401) {
+        throw new Error('Your session has expired. Please sign in again.');
+      }
       if (!res.ok) {
         throw new Error(await readApiError(res, `Server responded ${res.status}`));
       }

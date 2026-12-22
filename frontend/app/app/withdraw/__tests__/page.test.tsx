@@ -251,6 +251,86 @@ describe('WithdrawPage', () => {
     expect(screen.getByLabelText(/Amount \(USDC\)/i)).toHaveValue('');
   });
 
+  it('submits a withdrawal after a reload when the in-memory token is null (#692)', async () => {
+    mockUseAuth.mockReturnValue({
+      ...mockUseAuth(),
+      token: null,
+    });
+
+    vi.mocked(fetch).mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ accountName: 'ALICE JANE DOE' }),
+    } as Response);
+    vi.mocked(fetch).mockResolvedValueOnce({
+      ok: true,
+      status: 201,
+      json: async () => ({
+        id: 12,
+        creatorUsername: 'alice',
+        amountIn: 50,
+        amountOut: 75000,
+        fee: 0,
+        currency: 'USDC',
+        anchorTxId: 'PL-RELOAD123',
+        status: 'completed',
+      }),
+    } as Response);
+
+    render(<WithdrawPage />);
+
+    fireEvent.change(screen.getByLabelText(/Amount \(USDC\)/i), { target: { value: '50' } });
+    fireEvent.change(screen.getByLabelText(/Bank/i), { target: { value: 'GTBank' } });
+    fireEvent.change(screen.getByLabelText(/Account number/i), { target: { value: '0123456789' } });
+
+    await waitFor(() => {
+      expect(screen.getByText(/Account holder: ALICE JANE DOE/i)).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Simulate withdrawal/i }));
+
+    await waitFor(() => expect(screen.getByText('PL-RELOAD123')).toBeInTheDocument());
+
+    const postCall = vi
+      .mocked(fetch)
+      .mock.calls.find(
+        ([url, init]) =>
+          String(url).includes('/api/withdrawals') &&
+          (init as RequestInit | undefined)?.method === 'POST'
+      );
+    expect(postCall).toBeTruthy();
+    const init = postCall![1] as RequestInit;
+    expect(init.credentials).toBe('include');
+    expect(init.headers).not.toHaveProperty('Authorization');
+  });
+
+  it('shows a sign-in-again message when the withdrawal POST returns 401 (#692)', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ accountName: 'ALICE JANE DOE' }),
+    } as Response);
+    vi.mocked(fetch).mockResolvedValueOnce({
+      ok: false,
+      status: 401,
+      json: async () => ({}),
+    } as Response);
+
+    render(<WithdrawPage />);
+
+    fireEvent.change(screen.getByLabelText(/Amount \(USDC\)/i), { target: { value: '50' } });
+    fireEvent.change(screen.getByLabelText(/Bank/i), { target: { value: 'GTBank' } });
+    fireEvent.change(screen.getByLabelText(/Account number/i), { target: { value: '0123456789' } });
+
+    await waitFor(() => {
+      expect(screen.getByText(/Account holder: ALICE JANE DOE/i)).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Simulate withdrawal/i }));
+
+    expect(
+      await screen.findByText('Your session has expired. Please sign in again.')
+    ).toBeInTheDocument();
+  });
+
   it('displays error message if backend POST /api/withdrawals fails', async () => {
     vi.mocked(fetch).mockResolvedValueOnce({
       ok: true,

@@ -108,6 +108,30 @@ describe('AdminAuditPage entries (#460)', () => {
     expect(screen.getByText('Page 1 of 2')).toBeInTheDocument();
   });
 
+  it('loads the audit log after a reload when the in-memory token is null (#692)', async () => {
+    authState.token = null;
+    await renderAuditPage();
+
+    await waitFor(() => expect(screen.getByText('USER_BANNED')).toBeInTheDocument());
+    expect(fetch).toHaveBeenCalledWith(
+      expect.stringContaining('/api/admin/audit-logs?page=1&limit=20'),
+      expect.objectContaining({ credentials: 'include' })
+    );
+    const init = (vi.mocked(fetch).mock.calls[0][1] ?? {}) as RequestInit;
+    expect(init.headers ?? {}).not.toHaveProperty('Authorization');
+  });
+
+  it('shows a sign-in-again message on 401 instead of an empty log (#692)', async () => {
+    authState.token = null;
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 401 })));
+    await renderAuditPage();
+
+    await waitFor(() =>
+      expect(screen.getByText('Your session has expired. Please sign in again.')).toBeInTheDocument()
+    );
+    expect(screen.queryByText('No admin actions recorded.')).not.toBeInTheDocument();
+  });
+
   it('loads the next page when Next is clicked', async () => {
     const user = userEvent.setup();
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
