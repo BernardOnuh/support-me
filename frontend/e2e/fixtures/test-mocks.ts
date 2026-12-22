@@ -193,7 +193,7 @@ export async function setupE2EMocks(page: Page, options: SetupE2EOptions = {}) {
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
-        headers: CORS_HEADERS,
+        headers: authCorsHeaders(route),
         body: JSON.stringify({
           id: userAddress,
           account_id: userAddress,
@@ -236,7 +236,7 @@ export async function setupE2EMocks(page: Page, options: SetupE2EOptions = {}) {
       });
       return;
     }
-    await route.fulfill({ status: 200, contentType: 'application/json', headers: CORS_HEADERS, body: '{}' });
+    await route.fulfill({ status: 200, contentType: 'application/json', headers: authCorsHeaders(route), body: '{}' });
   });
 
   // 3. Intercept SSE event stream to prevent infinite connection
@@ -244,7 +244,7 @@ export async function setupE2EMocks(page: Page, options: SetupE2EOptions = {}) {
     await route.fulfill({
       status: 200,
       contentType: 'text/event-stream',
-      headers: CORS_HEADERS,
+      headers: authCorsHeaders(route),
       body: ': keepalive\n\n',
     });
   });
@@ -287,21 +287,21 @@ export async function setupE2EMocks(page: Page, options: SetupE2EOptions = {}) {
   // 5. Intercept creator endpoints
   await page.route('**/api/creators/me', async (route: Route) => {
     if (route.request().method() === 'OPTIONS') {
-      await route.fulfill({ status: 204, headers: CORS_HEADERS });
+      await route.fulfill({ status: 204, headers: authCorsHeaders(route) });
       return;
     }
     if (creator) {
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
-        headers: CORS_HEADERS,
+        headers: authCorsHeaders(route),
         body: JSON.stringify(creator),
       });
     } else {
       await route.fulfill({
         status: 404,
         contentType: 'application/json',
-        headers: CORS_HEADERS,
+        headers: authCorsHeaders(route),
         body: JSON.stringify({ error: 'Profile not found' }),
       });
     }
@@ -309,7 +309,7 @@ export async function setupE2EMocks(page: Page, options: SetupE2EOptions = {}) {
 
   await page.route('**/api/creators/*', async (route: Route) => {
     if (route.request().method() === 'OPTIONS') {
-      await route.fulfill({ status: 204, headers: CORS_HEADERS });
+      await route.fulfill({ status: 204, headers: authCorsHeaders(route) });
       return;
     }
     const url = route.request().url();
@@ -320,14 +320,14 @@ export async function setupE2EMocks(page: Page, options: SetupE2EOptions = {}) {
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
-        headers: CORS_HEADERS,
+        headers: authCorsHeaders(route),
         body: JSON.stringify(creator),
       });
     } else {
       await route.fulfill({
         status: 404,
         contentType: 'application/json',
-        headers: CORS_HEADERS,
+        headers: authCorsHeaders(route),
         body: JSON.stringify({ error: 'Creator not found' }),
       });
     }
@@ -337,7 +337,7 @@ export async function setupE2EMocks(page: Page, options: SetupE2EOptions = {}) {
   await page.route('**/api/goals/**', async (route: Route) => {
     const method = route.request().method();
     if (method === 'OPTIONS') {
-      await route.fulfill({ status: 204, headers: CORS_HEADERS });
+      await route.fulfill({ status: 204, headers: authCorsHeaders(route) });
       return;
     }
     const url = route.request().url();
@@ -348,14 +348,14 @@ export async function setupE2EMocks(page: Page, options: SetupE2EOptions = {}) {
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
-        headers: CORS_HEADERS,
+        headers: authCorsHeaders(route),
         body: JSON.stringify(activeGoals),
       });
     } else {
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
-        headers: CORS_HEADERS,
+        headers: authCorsHeaders(route),
         body: JSON.stringify([]),
       });
     }
@@ -365,14 +365,14 @@ export async function setupE2EMocks(page: Page, options: SetupE2EOptions = {}) {
   await page.route('**/api/donations*', async (route: Route) => {
     const method = route.request().method();
     if (method === 'OPTIONS') {
-      await route.fulfill({ status: 204, headers: CORS_HEADERS });
+      await route.fulfill({ status: 204, headers: authCorsHeaders(route) });
       return;
     }
     if (method === 'GET') {
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
-        headers: CORS_HEADERS,
+        headers: authCorsHeaders(route),
         body: JSON.stringify({
           items: recordedDonations,
           pagination: {
@@ -400,7 +400,7 @@ export async function setupE2EMocks(page: Page, options: SetupE2EOptions = {}) {
       await route.fulfill({
         status: 201,
         contentType: 'application/json',
-        headers: CORS_HEADERS,
+        headers: authCorsHeaders(route),
         body: JSON.stringify(newDonation),
       });
     } else {
