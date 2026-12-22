@@ -6,7 +6,7 @@ import Link from 'next/link';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { FileEmpty02Icon, PrinterIcon, ExternalLinkIcon } from '@hugeicons/core-free-icons';
 import { explorerTxUrl } from '@/lib/stellarNetwork';
-import { API_URL } from '@/lib/api';
+import { apiFetch } from '@/lib/api';
 
 /** Donation shape returned by GET /api/donations/:transactionHash (#448). */
 export interface VerifiedReceiptDonation {
@@ -97,10 +97,9 @@ export default function ReceiptPage({ params }: { params: Promise<{ txHash: stri
 
     async function verifyTransaction() {
       try {
-        const res = await fetch(
-          `${API_URL}/api/donations/${encodeURIComponent(txHash)}`,
-          { signal: controller.signal }
-        );
+        const res = await apiFetch(`/api/donations/${encodeURIComponent(txHash)}`, {
+          signal: controller.signal,
+        });
         if (!res.ok) {
           showUnverified();
           return;

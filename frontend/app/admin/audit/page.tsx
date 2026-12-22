@@ -7,7 +7,7 @@ import { ProtectedRoute } from '@/components/ProtectedRoute';
 import { Skeleton } from '@/components/Skeleton';
 import { useAuth } from '@/context/AuthContext';
 import { isAdminWallet } from '@/lib/admin';
-import { API_URL } from '@/lib/api';
+import { apiFetch, readApiError } from '@/lib/api';
 
 interface AuditEntry {
   id: number;
@@ -66,13 +66,11 @@ export default function AdminAuditPage() {
       setLoading(true);
       setError('');
       try {
-        const response = await fetch(
-          `${API_URL}/api/admin/audit-logs?page=${page}&limit=20`,
-          { headers: { Authorization: `Bearer ${token}` } }
-        );
+        const response = await apiFetch(`/api/admin/audit-logs?page=${page}&limit=20`, {
+          token,
+        });
         if (!response.ok) {
-          const body = await response.json().catch(() => ({}));
-          throw new Error(body.error || 'Failed to load audit log');
+          throw new Error(await readApiError(response, 'Failed to load audit log'));
         }
         const body = (await response.json()) as AuditResponse;
         if (!cancelled) setData(body);

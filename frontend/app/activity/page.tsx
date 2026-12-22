@@ -4,7 +4,7 @@ import { useState, useEffect, useMemo, useCallback } from 'react';
 import Link from 'next/link';
 import { AppNav } from '@/components/AppNav';
 import { ActivitySkeleton } from '@/components/ActivitySkeleton';
-import { API_URL } from '@/lib/api';
+import { apiFetch, readApiError } from '@/lib/api';
 
 type EarningsByCurrency = Record<string, number>;
 
@@ -42,10 +42,9 @@ export default function ActivityPage() {
     setLoading(true);
     setError('');
     try {
-      const res = await fetch(`${API_URL}/api/activity/overview`);
+      const res = await apiFetch('/api/activity/overview');
       if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.error || 'Failed to load activity overview');
+        throw new Error(await readApiError(res, 'Failed to load activity overview'));
       }
       setData(await res.json());
     } catch (err) {

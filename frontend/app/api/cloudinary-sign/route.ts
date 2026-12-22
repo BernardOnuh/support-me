@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
-import { API_URL } from '@/lib/api';
+import { apiFetch } from '@/lib/api';
 import { RateLimiter } from '@/lib/rateLimiter';
 
 // Signs a Cloudinary upload server-side so the API secret never ships to the
@@ -35,7 +35,7 @@ async function isAuthenticated(request: NextRequest): Promise<boolean> {
   if (!authHeader) return false;
 
   try {
-    const res = await fetch(`${API_URL}/api/auth/me`, {
+    const res = await apiFetch('/api/auth/me', {
       headers: { authorization: authHeader },
     });
     return res.ok;

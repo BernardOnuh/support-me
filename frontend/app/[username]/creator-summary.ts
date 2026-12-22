@@ -1,4 +1,4 @@
-import { API_URL } from '@/lib/api';
+import { apiFetch } from '@/lib/api';
 
 export interface CreatorSummary {
   username: string;
@@ -20,7 +20,7 @@ type CreatorSummaryResult =
 // actual page. Next dedupes/caches this fetch across metadata and image routes.
 export async function fetchCreatorSummary(username: string): Promise<CreatorSummaryResult> {
   try {
-    const res = await fetch(`${API_URL}/api/creators/${encodeURIComponent(username)}`, {
+    const res = await apiFetch(`/api/creators/${encodeURIComponent(username)}`, {
       next: { revalidate: 60 },
     });
     if (res.status === 404) return { status: 'not-found', creator: null };

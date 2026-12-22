@@ -60,7 +60,7 @@ describe('SubscriptionsPage', () => {
         expect(fetchWithRetry).toHaveBeenCalledWith(
           expect.stringContaining('/api/subscriptions?supporterAddress=GSUPPORTER'),
           expect.objectContaining({
-            headers: { Authorization: 'Bearer tok' },
+            token: 'tok',
           })
         );
       });

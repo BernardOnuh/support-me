@@ -5,7 +5,7 @@ import { useAuth } from '@/context/AuthContext';
 import { ProtectedRoute } from '@/components/ProtectedRoute';
 import { AppNav } from '@/components/AppNav';
 import { Skeleton } from '@/components/Skeleton';
-import { API_URL } from '@/lib/api';
+import { apiFetch, readApiError } from '@/lib/api';
 import { isAdminWallet } from '@/lib/admin';
 import Link from 'next/link';
 
@@ -88,12 +88,9 @@ export default function AdminPage() {
       }
       setLoading(true);
       try {
-        const res = await fetch(`${API_URL}/api/admin/overview`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
+        const res = await apiFetch('/api/admin/overview', { token });
         if (!res.ok) {
-          const body = await res.json().catch(() => ({}));
-          throw new Error(body.error || 'Failed to load admin overview');
+          throw new Error(await readApiError(res, 'Failed to load admin overview'));
         }
         setData(await res.json());
       } catch (err) {

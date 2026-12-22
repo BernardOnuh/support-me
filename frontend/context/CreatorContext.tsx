@@ -2,7 +2,7 @@
 
 import { createContext, useContext, useState, useEffect, useCallback, useMemo, ReactNode } from 'react';
 import { useAuth } from '@/context/AuthContext';
-import { API_URL } from '@/lib/api';
+import { apiFetch } from '@/lib/api';
 import type { ProfileTheme } from '@/lib/theme';
 
 interface Creator {
@@ -50,12 +50,7 @@ export function CreatorProvider({ children }: { children: ReactNode }) {
       }
       if (active) setError(null);
       try {
-        const headers: Record<string, string> = {};
-        if (token) headers['Authorization'] = `Bearer ${token}`;
-        const res = await fetch(`${API_URL}/api/creators/me`, {
-          credentials: 'include',
-          headers,
-        });
+        const res = await apiFetch('/api/creators/me', { token });
         if (res.status === 404) {
           if (active) {
             setCreator(null);

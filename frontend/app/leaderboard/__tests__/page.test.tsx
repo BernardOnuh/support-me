@@ -216,7 +216,8 @@ describe('LeaderboardPage', () => {
     expect(currencyButton).toHaveAttribute('aria-pressed', 'true');
     await waitFor(() => {
       expect(global.fetch).toHaveBeenCalledWith(
-        expect.stringContaining(`currency=${nextCurrency}`)
+        expect.stringContaining(`currency=${nextCurrency}`),
+        expect.objectContaining({ credentials: 'include' })
       );
     });
   });
@@ -283,7 +284,8 @@ describe('LeaderboardPage', () => {
     expect(thisWeek).toHaveAttribute('aria-pressed', 'true');
     await waitFor(() => {
       expect(global.fetch).toHaveBeenCalledWith(
-        expect.stringContaining('period=week')
+        expect.stringContaining('period=week'),
+        expect.objectContaining({ credentials: 'include' })
       );
     });
   });

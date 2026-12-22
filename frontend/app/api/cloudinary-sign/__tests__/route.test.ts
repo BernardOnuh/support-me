@@ -1,7 +1,19 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { NextRequest } from 'next/server';
 
-vi.mock('@/lib/api', () => ({ API_URL: 'http://api.test' }));
+vi.mock('@/lib/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/api')>();
+  const API_URL = 'http://api.test';
+  return {
+    ...actual,
+    API_URL,
+    apiFetch: (input: RequestInfo | URL | string, init?: RequestInit) =>
+      actual.apiFetch(
+        typeof input === 'string' && input.startsWith('/') ? `${API_URL}${input}` : input,
+        init
+      ),
+  };
+});
 
 let POST: typeof import('../route').POST;
 

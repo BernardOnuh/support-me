@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { notify } from '@/lib/notify';
-import { API_URL } from '@/lib/api';
+import { apiFetch, readApiError } from '@/lib/api';
 import {
   DEFAULT_THEME,
   THEME_FONTS,
@@ -62,20 +62,16 @@ export function ThemeEditor({
   const handleSave = async () => {
     setSaving(true);
     try {
-      const res = await fetch(`${API_URL}/api/creators/${encodeURIComponent(username)}/theme`, {
+      const res = await apiFetch(`/api/creators/${encodeURIComponent(username)}/theme`, {
         method: 'PATCH',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
+        token,
+        headers: { 'Content-Type': 'application/json' },
         // The default look is stored as null, so it keeps following the
         // visitor's light/dark mode instead of pinning the light palette.
         body: JSON.stringify({ theme: isDefaultTheme(draft) ? null : draft }),
       });
       if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.error || 'Failed to save theme');
+        throw new Error(await readApiError(res, 'Failed to save theme'));
       }
       setSaved(draft);
       notify.success('Theme saved.');

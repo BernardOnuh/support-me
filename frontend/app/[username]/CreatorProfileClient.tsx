@@ -26,7 +26,7 @@ import { MIN_DONATION_AMOUNT } from '@/lib/donation';
 import { memoByteLength } from '@/lib/memo';
 import { getPlatform, isHttpUrl } from '@/lib/socials';
 import { explorerTxUrl, horizonServer } from '@/lib/stellarNetwork';
-import { API_URL } from '@/lib/api';
+import { apiFetch, createEventSource } from '@/lib/api';
 import { fetchWithRetry } from '@/lib/network';
 import { describeDonationFailure, type FlowFailure } from '@/lib/failures';
 import { useAuth } from '@/context/AuthContext';
@@ -200,9 +200,7 @@ function CreatorProfileView({ username, locale, onLocaleChange }: CreatorProfile
   // every render.
   const fetchGoals = useCallback(async () => {
     try {
-      const res = await fetch(
-        `${API_URL}/api/goals/${encodeURIComponent(username)}?status=ACTIVE`
-      );
+      const res = await apiFetch(`/api/goals/${encodeURIComponent(username)}?status=ACTIVE`);
       if (!res.ok) return;
       const data = await res.json();
       setGoals(Array.isArray(data) ? data : data.items || []);
@@ -216,9 +214,7 @@ function CreatorProfileView({ username, locale, onLocaleChange }: CreatorProfile
     setNotFound(false);
     setLoadFailed(false);
     try {
-      const res = await fetchWithRetry(
-        `${API_URL}/api/creators/${encodeURIComponent(username)}`
-      );
+      const res = await fetchWithRetry(`/api/creators/${encodeURIComponent(username)}`);
       if (res.status === 404) {
         setNotFound(true);
         return;
@@ -280,7 +276,7 @@ function CreatorProfileView({ username, locale, onLocaleChange }: CreatorProfile
     const open = () => {
       if (source) return;
       setLiveStatus('connecting');
-      const next = new EventSource(`${API_URL}/api/events`);
+      const next = createEventSource('/api/events');
       next.onopen = () => {
         setLiveStatus('live');
         if (needsBackfill) {
@@ -488,7 +484,7 @@ function CreatorProfileView({ username, locale, onLocaleChange }: CreatorProfile
 
       // Record the donation, tagging it with the asset that was sent so the
       // dashboard can split XLM vs USDC volume.
-      const recordRes = await fetch(`${API_URL}/api/donations`, {
+      const recordRes = await apiFetch('/api/donations', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Idempotency-Key': hash },
         body: JSON.stringify({
@@ -608,9 +604,10 @@ function CreatorProfileView({ username, locale, onLocaleChange }: CreatorProfile
         onStatus: setTxStatus,
       });
 
-      const recordRes = await fetch(`${API_URL}/api/subscriptions`, {
+      const recordRes = await apiFetch('/api/subscriptions', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
+        token: authToken,
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           creatorUsername: creator.username,
           supporterAddress: address,

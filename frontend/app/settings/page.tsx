@@ -15,7 +15,7 @@ import { Skeleton } from '@/components/Skeleton';
 import { SOCIAL_PLATFORMS, isHttpUrl, normalizeSocialValue } from '@/lib/socials';
 import { uploadAvatar } from '@/lib/upload';
 import { parsePresetAmounts } from '@/lib/donation';
-import { API_URL } from '@/lib/api';
+import { apiFetch, readApiError } from '@/lib/api';
 import { fetchWithRetry, isNetworkError } from '@/lib/network';
 import { AccountDataSection } from '@/components/AccountDataSection';
 import { ThemeEditor } from '@/components/ThemeEditor';
@@ -45,13 +45,6 @@ interface GoalDraft {
 }
 
 const GOAL_CURRENCIES = ['XLM', 'USDC', 'USDT'];
-
-// The session now lives in an httpOnly cookie (credentials: 'include'); the
-// in-memory token is only a fallback for API deployments still on bearer
-// auth, so it must never be sent as the literal string "Bearer null" after a
-// reload wipes it.
-const authHeaders = (token: string | null): Record<string, string> =>
-  token ? { Authorization: `Bearer ${token}` } : {};
 
 // Stellar amounts have 7 decimal places (stroop precision); this also
 // rejects hex ("0x10") and exponent ("1e3") notation that `Number()` would
@@ -149,7 +142,7 @@ export default function SettingsPage() {
     setGoalsLoading(true);
     setGoalsError(false);
     try {
-      const res = await fetch(`${API_URL}/api/goals/${encodeURIComponent(username)}`);
+      const res = await apiFetch(`/api/goals/${encodeURIComponent(username)}`);
       if (!res.ok) throw new Error('Could not load goals');
       const data = await res.json();
       setGoals(Array.isArray(data) ? data : data.items || []);
@@ -176,13 +169,10 @@ export default function SettingsPage() {
 
     setCreatingGoal(true);
     try {
-      const res = await fetch(`${API_URL}/api/goals/${creator.username}`, {
+      const res = await apiFetch(`/api/goals/${creator.username}`, {
         method: 'POST',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          ...authHeaders(token),
-        },
+        token,
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           title: newGoalTitle.trim() || undefined,
           description: newGoalDescription.trim() || undefined,
@@ -193,8 +183,7 @@ export default function SettingsPage() {
         }),
       });
       if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.error || 'Failed to create goal');
+        throw new Error(await readApiError(res, 'Failed to create goal'));
       }
       const created: Goal = await res.json();
       setGoals((prev) => [...prev, created]);
@@ -230,13 +219,10 @@ export default function SettingsPage() {
 
     setSavingGoal(true);
     try {
-      const res = await fetch(`${API_URL}/api/goals/${goalDraft.id}`, {
+      const res = await apiFetch(`/api/goals/${goalDraft.id}`, {
         method: 'PUT',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          ...authHeaders(token),
-        },
+        token,
+        headers: { 'Content-Type': 'application/json' },
         // null (not undefined) so emptying a field clears it server-side.
         body: JSON.stringify({
           title: goalDraft.title.trim() || null,
@@ -245,8 +231,7 @@ export default function SettingsPage() {
         }),
       });
       if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.error || 'Failed to update goal');
+        throw new Error(await readApiError(res, 'Failed to update goal'));
       }
       const updated: Goal = await res.json();
       setGoals((prev) => prev.map((g) => (g.id === updated.id ? updated : g)));
@@ -262,14 +247,12 @@ export default function SettingsPage() {
   const handleDeleteGoal = async (goal: Goal) => {
     setDeletingGoal(true);
     try {
-      const res = await fetch(`${API_URL}/api/goals/${goal.id}`, {
+      const res = await apiFetch(`/api/goals/${goal.id}`, {
         method: 'DELETE',
-        credentials: 'include',
-        headers: authHeaders(token),
+        token,
       });
       if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.error || 'Failed to delete goal');
+        throw new Error(await readApiError(res, 'Failed to delete goal'));
       }
       setGoals((prev) => prev.filter((g) => g.id !== goal.id));
       notify.success('Goal deleted.');
@@ -369,13 +352,10 @@ export default function SettingsPage() {
 
     setSaving(true);
     try {
-      const res = await fetchWithRetry(`${API_URL}/api/creators/${creator.username}`, {
+      const res = await fetchWithRetry(`/api/creators/${creator.username}`, {
         method: 'PUT',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          ...authHeaders(token),
-        },
+        token,
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           displayName: displayName.trim() || undefined,
           // Send the trimmed value (even when empty) so an emptied bio clears
@@ -391,8 +371,7 @@ export default function SettingsPage() {
         }),
       });
       if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.error || 'Failed to save changes');
+        throw new Error(await readApiError(res, 'Failed to save changes'));
       }
       setDirty(false);
       invalidate();

@@ -1,4 +1,5 @@
 import { notify } from './notify';
+import { apiFetch, type ApiFetchInit } from './api';
 
 /**
  * A `fetch` that failed because the network (or the server behind it) was
@@ -58,10 +59,13 @@ function isAbortError(err: unknown): boolean {
   return err instanceof Error && err.name === 'AbortError';
 }
 
-function reportNetworkFailure(input: RequestInfo | URL, init?: RequestInit): NetworkError {
+function reportNetworkFailure(
+  input: RequestInfo | URL | string,
+  init?: ApiFetchInit
+): NetworkError {
   const retry = async (): Promise<Response> => {
     try {
-      const res = await fetch(input, init);
+      const res = await apiFetch(input, init);
       setFailure(null);
       return res;
     } catch (err) {
@@ -100,11 +104,11 @@ function reportNetworkFailure(input: RequestInfo | URL, init?: RequestInit): Net
  * retry reuses the same `init`.
  */
 export async function fetchWithRetry(
-  input: RequestInfo | URL,
-  init?: RequestInit
+  input: RequestInfo | URL | string,
+  init?: ApiFetchInit
 ): Promise<Response> {
   try {
-    const res = await fetch(input, init);
+    const res = await apiFetch(input, init);
     clearNetworkFailure();
     return res;
   } catch (err) {

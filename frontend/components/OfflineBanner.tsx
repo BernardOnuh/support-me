@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { notify } from '@/lib/notify';
-import { API_URL } from '@/lib/api';
+import { apiFetch } from '@/lib/api';
 import { useOnlineStatus } from '@/lib/useOnlineStatus';
 import {
   clearNetworkFailure,
@@ -54,7 +54,7 @@ export function OfflineBanner() {
       if (failure && online) {
         await failure.retry();
       } else {
-        const res = await fetch(`${API_URL}/health`, { cache: 'no-store' });
+        const res = await apiFetch('/health', { cache: 'no-store' });
         if (!res.ok) {
           throw new Error(`Health check failed with status ${res.status}`);
         }

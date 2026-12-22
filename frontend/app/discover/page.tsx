@@ -8,7 +8,7 @@ import { Search01Icon, FireIcon, Clock01Icon, FileEmptyIcon } from '@hugeicons/c
 import { Skeleton } from '@/components/Skeleton';
 import { PublicNav } from '@/components/PublicNav';
 import { useAuth } from '@/context/AuthContext';
-import { API_URL } from '@/lib/api';
+import { apiFetch } from '@/lib/api';
 
 type Sort = 'newest' | 'most-supported';
 
@@ -75,7 +75,7 @@ export default function DiscoverPage() {
     const params = new URLSearchParams({ sort, page: '1', limit: '20' });
     if (debouncedQuery) params.set('q', debouncedQuery);
 
-    fetch(`${API_URL}/api/creators?${params}`)
+    apiFetch(`/api/creators?${params}`)
       .then((res) => {
         if (!res.ok) throw new Error('Failed to load creators');
         return res.json().catch(() => null) as Promise<unknown>;
@@ -115,7 +115,7 @@ export default function DiscoverPage() {
       const nextPage = page + 1;
       const params = new URLSearchParams({ sort, page: String(nextPage), limit: '20' });
       if (debouncedQuery) params.set('q', debouncedQuery);
-      const res = await fetch(`${API_URL}/api/creators?${params}`);
+      const res = await apiFetch(`/api/creators?${params}`);
       if (!res.ok) throw new Error('Failed to load more creators');
       const data: unknown = await res.json().catch(() => null);
       if (!isCreatorsResponse(data)) throw new Error('Unexpected response');

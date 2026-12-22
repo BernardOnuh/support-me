@@ -3,7 +3,7 @@
 import { createContext, useCallback, useContext, useMemo, useState, useEffect, ReactNode } from 'react';
 import { safeStorage } from '@/lib/safeStorage';
 import { connectWallet, disconnectWallet, signMessage } from '@/lib/wallet';
-import { API_URL } from '@/lib/api';
+import { apiFetch, readApiError } from '@/lib/api';
 
 interface User {
   id: number;
@@ -42,15 +42,6 @@ interface AuthContextType {
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
-
-// Error responses from the auth proxy are not always JSON: a 502, a
-// rate-limit page or an HTML error page makes res.json() throw a
-// SyntaxError ("Unexpected token <"), which would replace the message the
-// caller was meant to see. Read the body defensively and fall back.
-async function readError(res: Response, fallback: string): Promise<string> {
-  const body = (await res.json().catch(() => ({}))) as { error?: unknown };
-  return typeof body.error === 'string' && body.error ? body.error : fallback;
-}
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
@@ -109,7 +100,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
 
     window.addEventListener('storage', handleStorage);
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- marks the one-time storage sync above as complete
+    // Marks the one-time storage sync above as complete.
     setLoading(false);
 
     return () => {
@@ -138,27 +129,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       throw new Error('The wallet connection was cancelled.');
     }
 
-    const challengeRes = await fetch(`${API_URL}/api/auth/challenge`, {
+    const challengeRes = await apiFetch('/api/auth/challenge', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ walletAddress: address }),
-      credentials: 'include',
     });
     if (!challengeRes.ok) {
-      throw new Error(await readError(challengeRes, 'Failed to start sign-in challenge'));
+      throw new Error(await readApiError(challengeRes, 'Failed to start sign-in challenge'));
     }
     const { message } = await challengeRes.json();
 
     const signedMessage = await signMessage(message, address);
 
-    const verifyRes = await fetch(`${API_URL}/api/auth/verify`, {
+    const verifyRes = await apiFetch('/api/auth/verify', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ walletAddress: address, signedMessage }),
-      credentials: 'include',
     });
     if (!verifyRes.ok) {
-      throw new Error(await readError(verifyRes, 'Sign-in verification failed'));
+      throw new Error(await readApiError(verifyRes, 'Sign-in verification failed'));
     }
     const data: LoginResult = await verifyRes.json();
 
@@ -166,11 +155,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [persistSession]);
 
   const getTwitterRedirectUrl = useCallback(async (): Promise<string> => {
-    const res = await fetch(`${API_URL}/api/auth/twitter`, {
-      credentials: 'include',
-    });
+    const res = await apiFetch('/api/auth/twitter');
     if (!res.ok) {
-      throw new Error(await readError(res, 'Failed to start Twitter sign-in'));
+      throw new Error(await readApiError(res, 'Failed to start Twitter sign-in'));
     }
     const { redirectUrl } = await res.json();
     return redirectUrl;
@@ -178,11 +165,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const completeTwitterLogin = useCallback(async (code: string, state: string): Promise<LoginResult> => {
     const params = new URLSearchParams({ code, state });
-    const res = await fetch(`${API_URL}/api/auth/twitter/callback?${params.toString()}`, {
-      credentials: 'include',
-    });
+    const res = await apiFetch(`/api/auth/twitter/callback?${params.toString()}`);
     if (!res.ok) {
-      throw new Error(await readError(res, 'Twitter sign-in failed'));
+      throw new Error(await readApiError(res, 'Twitter sign-in failed'));
     }
     const data: LoginResult = await res.json();
 
@@ -190,26 +175,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [persistSession]);
 
   const requestMagicLink = useCallback(async (email: string): Promise<void> => {
-    const res = await fetch(`${API_URL}/api/auth/magic-link`, {
+    const res = await apiFetch('/api/auth/magic-link', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email }),
-      credentials: 'include',
     });
     if (!res.ok) {
-      throw new Error(await readError(res, 'Failed to send magic link'));
+      throw new Error(await readApiError(res, 'Failed to send magic link'));
     }
   }, []);
 
   const verifyMagicLink = useCallback(async (token: string): Promise<LoginResult> => {
-    const res = await fetch(`${API_URL}/api/auth/magic-link/verify`, {
+    const res = await apiFetch('/api/auth/magic-link/verify', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ token }),
-      credentials: 'include',
     });
     if (!res.ok) {
-      throw new Error(await readError(res, 'This magic link is invalid or has expired'));
+      throw new Error(await readApiError(res, 'This magic link is invalid or has expired'));
     }
     const data: LoginResult = await res.json();
 
@@ -217,9 +200,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [persistSession]);
 
   const logout = useCallback(async () => {
-    const res = await fetch(`${API_URL}/api/auth/logout`, {
+    const res = await apiFetch('/api/auth/logout', {
       method: 'POST',
-      credentials: 'include',
     });
     if (!res.ok) {
       throw new Error('The server could not end your session.');

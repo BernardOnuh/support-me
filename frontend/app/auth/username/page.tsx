@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import { ProtectedRoute } from '@/components/ProtectedRoute';
-import { API_URL } from '@/lib/api';
+import { apiFetch, readApiError } from '@/lib/api';
 import { getSiteUrl } from '@/lib/siteUrl';
 
 export default function CreateUsernamePage() {
@@ -42,28 +42,21 @@ export default function CreateUsernamePage() {
 
     setLoading(true);
     try {
-      const res = await fetch(
-        `${API_URL}/api/creators/${username}/create`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${token}`,
-          },
-          body: JSON.stringify({
-            walletAddress: user?.walletAddress ?? null,
-            displayName: displayName || username,
-          }),
-        }
-      );
+      const res = await apiFetch(`/api/creators/${username}/create`, {
+        method: 'POST',
+        token,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          walletAddress: user?.walletAddress ?? null,
+          displayName: displayName || username,
+        }),
+      });
 
       if (!res.ok) {
-        const data = await res.json();
         // Validation errors (reserved username, bad shape, etc.) carry the
         // useful message on the first issue's `details` entry (#387); the
         // top-level `error` is just a generic "Validation failed" label.
-        const message = data.details?.[0]?.message || data.error || 'Failed to create username';
-        throw new Error(message);
+        throw new Error(await readApiError(res, 'Failed to create username'));
       }
 
       router.push('/app');

@@ -9,7 +9,6 @@ import { AppNav } from '@/components/AppNav';
 import { Skeleton } from '@/components/Skeleton';
 import { cancelSubscription } from '@/lib/contract';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
-import { API_URL } from '@/lib/api';
 import { fetchWithRetry, isNetworkError } from '@/lib/network';
 import { describeChargeFailure } from '@/lib/failures';
 import { explorerTxUrl } from '@/lib/stellarNetwork';
@@ -56,15 +55,11 @@ function SubscriptionsList() {
       return;
     }
 
-    const headers: Record<string, string> = {};
-    if (token) headers['Authorization'] = `Bearer ${token}`;
-
     setLoadError(false);
     setLoading(true);
 
-    fetchWithRetry(`${API_URL}/api/subscriptions?supporterAddress=${encodeURIComponent(user.walletAddress)}&page=1&limit=20`, {
-      credentials: 'include',
-      headers,
+    fetchWithRetry(`/api/subscriptions?supporterAddress=${encodeURIComponent(user.walletAddress)}&page=1&limit=20`, {
+      token,
     })
       .then((res) => {
         if (res.status === 401) {
@@ -102,12 +97,10 @@ function SubscriptionsList() {
   const loadMore = async () => {
     if (!user?.walletAddress || loadingMore || !hasMore) return;
     setLoadingMore(true);
-    const headers: Record<string, string> = {};
-    if (token) headers['Authorization'] = `Bearer ${token}`;
     try {
       const res = await fetchWithRetry(
-        `${API_URL}/api/subscriptions?supporterAddress=${encodeURIComponent(user.walletAddress)}&page=${page + 1}&limit=20`,
-        { credentials: 'include', headers }
+        `/api/subscriptions?supporterAddress=${encodeURIComponent(user.walletAddress)}&page=${page + 1}&limit=20`,
+        { token }
       );
       if (!res.ok) throw new Error('The server returned an error. Please try again.');
       const data = await res.json();
@@ -141,12 +134,9 @@ function SubscriptionsList() {
       // The on-chain cancel (which also revokes the allowance) is what stops
       // charges; this call only updates our records, so a failure here is a
       // warning rather than an error.
-      const cancelHeaders: Record<string, string> = {};
-      if (token) cancelHeaders['Authorization'] = `Bearer ${token}`;
-      const recordRes = await fetchWithRetry(`${API_URL}/api/subscriptions/${subscription.id}/cancel`, {
+      const recordRes = await fetchWithRetry(`/api/subscriptions/${subscription.id}/cancel`, {
         method: 'POST',
-        credentials: 'include',
-        headers: cancelHeaders,
+        token,
       }).catch(() => null);
 
       setSubscriptions((prev) =>
@@ -177,12 +167,9 @@ function SubscriptionsList() {
 
   const handleRemoveStaleRecord = async (subscription: Subscription) => {
     try {
-      const removeHeaders: Record<string, string> = {};
-      if (token) removeHeaders['Authorization'] = `Bearer ${token}`;
-      const recordRes = await fetchWithRetry(`${API_URL}/api/subscriptions/${subscription.id}/cancel`, {
+      const recordRes = await fetchWithRetry(`/api/subscriptions/${subscription.id}/cancel`, {
         method: 'POST',
-        credentials: 'include',
-        headers: removeHeaders,
+        token,
       });
       if (recordRes?.ok) {
         setSubscriptions((prev) => prev.filter((s) => s.id !== subscription.id));

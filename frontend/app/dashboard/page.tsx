@@ -21,7 +21,7 @@ import { DashboardStats, type CreatorStats } from '@/components/DashboardStats';
 import { usePrices } from '@/lib/usePrices';
 import { formatUsd } from '@/lib/prices';
 import { formatAmount } from '@/lib/format';
-import { API_URL } from '@/lib/api';
+import { apiFetch, createEventSource } from '@/lib/api';
 import { explorerTxUrl } from '@/lib/stellarNetwork';
 
 interface Donation {
@@ -93,19 +93,14 @@ export default function DashboardPage() {
   const fetchData = useCallback(async () => {
     if (!user || !creator) return;
 
-    const authHeaders: Record<string, string> = {};
-    if (token) authHeaders['Authorization'] = `Bearer ${token}`;
-
     setError('');
     try {
       const [resDonations, resWithdrawals] = await Promise.all([
-        fetch(`${API_URL}/api/donations?creatorUsername=${encodeURIComponent(creator.username)}&page=1&limit=20`, {
-          credentials: 'include',
-          headers: authHeaders,
+        apiFetch(`/api/donations?creatorUsername=${encodeURIComponent(creator.username)}&page=1&limit=20`, {
+          token,
         }),
-        fetch(`${API_URL}/api/withdrawals?creatorUsername=${encodeURIComponent(creator.username)}&page=1&limit=20`, {
-          credentials: 'include',
-          headers: authHeaders,
+        apiFetch(`/api/withdrawals?creatorUsername=${encodeURIComponent(creator.username)}&page=1&limit=20`, {
+          token,
         }),
       ]);
 
@@ -182,11 +177,10 @@ export default function DashboardPage() {
       const maxPages = 200;
       let truncated = false;
       for (let page = 1; page <= maxPages; page++) {
-        const response = await fetch(
-          `${API_URL}/api/donations?creatorUsername=${encodeURIComponent(creator.username)}&page=${page}&limit=${pageSize}`,
+        const response = await apiFetch(
+          `/api/donations?creatorUsername=${encodeURIComponent(creator.username)}&page=${page}&limit=${pageSize}`,
           {
-            credentials: 'include',
-            headers: token ? { Authorization: `Bearer ${token}` } : {},
+            token,
             signal: controller.signal,
           }
         );
@@ -226,9 +220,9 @@ export default function DashboardPage() {
     }
     try {
       const nextPage = donationPage + 1;
-      const response = await fetch(
-        `${API_URL}/api/donations?creatorUsername=${encodeURIComponent(creator.username)}&page=${nextPage}&limit=20`,
-        { credentials: 'include', headers: token ? { 'Authorization': `Bearer ${token}` } : {} }
+      const response = await apiFetch(
+        `/api/donations?creatorUsername=${encodeURIComponent(creator.username)}&page=${nextPage}&limit=20`,
+        { token }
       );
       if (!response.ok) throw new Error('The server returned an error. Please try again.');
       const data = await response.json();
@@ -265,9 +259,9 @@ export default function DashboardPage() {
     setLoadingMoreWithdrawals(true);
     try {
       const nextPage = withdrawalPage + 1;
-      const response = await fetch(
-        `${API_URL}/api/withdrawals?creatorUsername=${encodeURIComponent(creator.username)}&page=${nextPage}&limit=20`,
-        { credentials: 'include', headers: token ? { Authorization: `Bearer ${token}` } : {} }
+      const response = await apiFetch(
+        `/api/withdrawals?creatorUsername=${encodeURIComponent(creator.username)}&page=${nextPage}&limit=20`,
+        { token }
       );
       if (!response.ok) throw new Error('The server returned an error. Please try again.');
       const data = await response.json();
@@ -322,12 +316,7 @@ export default function DashboardPage() {
   useEffect(() => {
     if (!creator) return;
     let cancelled = false;
-    const statsHeaders: Record<string, string> = {};
-    if (token) statsHeaders['Authorization'] = `Bearer ${token}`;
-    fetch(`${API_URL}/api/creators/me/stats`, {
-      credentials: 'include',
-      headers: statsHeaders,
-    })
+    apiFetch('/api/creators/me/stats', { token })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (!cancelled && data && Array.isArray(data.currencies)) setStats(data);
@@ -343,7 +332,7 @@ export default function DashboardPage() {
   useEffect(() => {
     if (!creator?.walletAddress) return;
 
-    const source = new EventSource(`${API_URL}/api/events`);
+    const source = createEventSource('/api/events');
 
     const handleDonation = (event: MessageEvent) => {
       let payload: {

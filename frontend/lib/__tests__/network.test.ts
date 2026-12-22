@@ -71,16 +71,31 @@ describe('NetworkError', () => {
 });
 
 describe('fetchWithRetry', () => {
-  it('returns the response and passes input and init through untouched', async () => {
+  it('returns the response and passes input and init through with credentials included by default', async () => {
     const response = new Response('{}', { status: 200 });
     fetchMock.mockResolvedValueOnce(response);
     const init = { method: 'POST', body: '{"a":1}' };
 
     await expect(fetchWithRetry('https://example.test/api/things', init)).resolves.toBe(response);
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock).toHaveBeenCalledWith('https://example.test/api/things', init);
+    expect(fetchMock).toHaveBeenCalledWith('https://example.test/api/things', {
+      ...init,
+      credentials: 'include',
+    });
     expect(getLastNetworkFailure()).toBeNull();
     expect(mockNotifyError).not.toHaveBeenCalled();
+  });
+
+  it('forwards a bearer token to the underlying apiFetch request', async () => {
+    const response = new Response('{}', { status: 200 });
+    fetchMock.mockResolvedValueOnce(response);
+
+    await fetchWithRetry('/api/creators/me', { token: 'jwt-token' });
+
+    expect(fetchMock).toHaveBeenCalledWith('http://localhost:4000/api/creators/me', {
+      headers: { Authorization: 'Bearer jwt-token' },
+      credentials: 'include',
+    });
   });
 
   it('returns HTTP error responses as-is instead of treating them as network failures', async () => {
@@ -157,7 +172,10 @@ describe('NetworkError retry', () => {
 
     await expect(err.retry()).resolves.toBe(response);
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(fetchMock).toHaveBeenLastCalledWith('https://example.test/api/things', init);
+    expect(fetchMock).toHaveBeenLastCalledWith('https://example.test/api/things', {
+      ...init,
+      credentials: 'include',
+    });
     expect(getLastNetworkFailure()).toBeNull();
     expect(listener).toHaveBeenCalledTimes(1);
     unsubscribe();

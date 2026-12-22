@@ -17,9 +17,19 @@ vi.mock('@/components/ProtectedRoute', () => ({
   ProtectedRoute: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
 
-vi.mock('@/lib/api', () => ({
-  API_URL: 'http://api.test',
-}));
+vi.mock('@/lib/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/api')>();
+  const API_URL = 'http://api.test';
+  return {
+    ...actual,
+    API_URL,
+    apiFetch: (input: RequestInfo | URL | string, init?: RequestInit) =>
+      actual.apiFetch(
+        typeof input === 'string' && input.startsWith('/') ? `${API_URL}${input}` : input,
+        init
+      ),
+  };
+});
 
 const mockUseAuth = vi.mocked(useAuth);
 

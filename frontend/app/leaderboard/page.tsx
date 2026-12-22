@@ -16,7 +16,7 @@ import {
 import { Skeleton } from '@/components/Skeleton';
 import { PublicNav } from '@/components/PublicNav';
 import { useAuth } from '@/context/AuthContext';
-import { API_URL } from '@/lib/api';
+import { apiFetch } from '@/lib/api';
 import { explorerAccountUrl } from '@/lib/stellarNetwork';
 import { availableAssetCodes, type AssetCode } from '@/lib/assets';
 
@@ -86,8 +86,8 @@ export default function LeaderboardPage() {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(
-        `${API_URL}/api/creators/leaderboard?type=${type}&currency=${currency}&period=${timeframe}&page=1&limit=50`
+      const res = await apiFetch(
+        `/api/creators/leaderboard?type=${type}&currency=${currency}&period=${timeframe}&page=1&limit=50`
       );
       if (!res.ok) {
         throw new Error('Failed to load leaderboard data.');

@@ -68,7 +68,9 @@ describe('AccountDataSection deletion', () => {
 
     await waitFor(() => expect(fetchWithRetry).toHaveBeenCalled());
     const [, init] = vi.mocked(fetchWithRetry).mock.calls[0];
-    expect(init).toMatchObject({ credentials: 'include' });
+    // With no in-memory token the helper sends no bearer header and relies on
+    // the session cookie (credentials are added by apiFetch/fetchWithRetry).
+    expect(init?.token ?? null).toBeNull();
     expect((init?.headers as Record<string, string> | undefined)?.Authorization).toBeUndefined();
   });
 
@@ -99,8 +101,8 @@ describe('AccountDataSection deletion', () => {
 
     await waitFor(() => expect(fetchWithRetry).toHaveBeenCalled());
     const [, init] = vi.mocked(fetchWithRetry).mock.calls[0];
-    expect(init).toMatchObject({ credentials: 'include' });
-    expect((init?.headers as Record<string, string>).Authorization).toBeUndefined();
+    expect(init?.token ?? null).toBeNull();
+    expect((init?.headers as Record<string, string> | undefined)?.Authorization).toBeUndefined();
   });
 
   it('shows a sign-in-again error when deletion gets a 401 with a null token', async () => {

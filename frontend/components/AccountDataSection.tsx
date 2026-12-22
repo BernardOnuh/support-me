@@ -3,8 +3,8 @@
 import { useState } from 'react';
 import { notify } from '@/lib/notify';
 import { useAuth } from '@/context/AuthContext';
-import { API_URL } from '@/lib/api';
 import { fetchWithRetry, isNetworkError } from '@/lib/network';
+import { readApiError } from '@/lib/api';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { downloadBlob } from '@/lib/download';
 
@@ -24,16 +24,12 @@ export function AccountDataSection() {
   const handleExport = async () => {
     setExporting(true);
     try {
-      const res = await fetchWithRetry(`${API_URL}/api/account/export`, {
-        credentials: 'include',
-        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-      });
+      const res = await fetchWithRetry('/api/account/export', { token });
       if (res.status === 401) {
         throw new Error('Please sign in again');
       }
       if (!res.ok) {
-        const body = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(body.error || 'Export failed');
+        throw new Error(await readApiError(res, 'Export failed'));
       }
 
       const blob = await res.blob();
@@ -59,21 +55,17 @@ export function AccountDataSection() {
     if (confirmText !== 'DELETE') return;
     setDeleting(true);
     try {
-      const res = await fetchWithRetry(`${API_URL}/api/account/delete`, {
+      const res = await fetchWithRetry('/api/account/delete', {
         method: 'POST',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
+        token,
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ confirm: confirmText }),
       });
       if (res.status === 401) {
         throw new Error('Please sign in again');
       }
       if (!res.ok) {
-        const body = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(body.error || 'Deletion failed');
+        throw new Error(await readApiError(res, 'Deletion failed'));
       }
 
       notify.success('Your account data has been deleted', {
