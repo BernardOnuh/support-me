@@ -96,12 +96,48 @@ administrative connection. A separate database avoids cross-schema catalog
 guards in historical migrations interfering with setup. If the process is
 forcibly killed, its `integration_<uuid>` database may need manual removal.
 
-This suite uses real Prisma transactions and Postgres constraints, covering
-donation HTTP retries, concurrent idempotency keys, key expiration, listener
-event replay and goal progress, and all three on-chain identity constraints.
-Only outbound donation notifications are mocked. The regular `npm test`
-suite remains independent of Postgres. CI runs both suites using its Postgres
-service, after deploying migrations.
+This suite uses real Prisma transactions and Postgres constraints. Files in
+`src/integration/*.integration.ts`:
+
+| Suite | What it proves against Postgres |
+| --- | --- |
+| `donations` | HTTP retries, concurrent idempotency keys, key expiry, listener replay, the three on-chain identity unique constraints |
+| `subscriptions` | create/replay/cancel/list (paginated) routes, concurrent reports of one `onChainId`, real `P2002`/`P2003`, creator delete restricted by subscriptions |
+| `goals` | `Promise.all` donations racing on one goal (#262: no lost increments, one target crossing), exact decimal totals, racing period resets, goal/period cascades |
+| `withdrawals` | `(creatorId, anchorTxId)` idempotency including concurrent callbacks, per-creator scoping, real `P2002`/`P2003` |
+| `account` | streamed export (cursor pagination across batches), soft-delete anonymisation, OAuth/magic-link cleanup, User/Creator/Donation cascade and restrict rules |
+| `creatorWalletIndex` | the partial unique index `Creator_walletAddress_key` (catalog check, duplicate claim, concurrent claim, update collision, `NULL` wallets) |
+| `moneyConstraints`, `queryIndexes`, `creatorStats` | CHECK constraints, query plans and index use, aggregates |
+
+Shared helpers (schema guard, table reset, user/creator fixtures with signed
+tokens) live in `src/integration/helpers.ts`. Only outbound e-mail
+notifications are mocked. The regular `npm test` suite remains independent of
+Postgres. CI runs both suites using its Postgres service, after deploying
+migrations.
+
+### Proving a constraint test can fail
+
+To confirm the wallet-index tests catch a regression, run them against a
+deliberately broken migration (the runner builds a fresh throwaway database
+from `prisma/migrations` every time):
+
+1. In `prisma/migrations/20261018000000_creator_wallet_unique/migration.sql`
+   change `CREATE UNIQUE INDEX` to `CREATE INDEX` (or delete the statement).
+2. `npm run test:integration -- creatorWalletIndex`. The catalog check and the
+   duplicate-claim, update-collision and concurrent-claim tests fail.
+3. `git checkout prisma/migrations` and re-run: all pass again.
+
+Only do this against the temporary databases the runner creates.
+
+## Test coverage
+
+`npm test` collects v8 coverage for `src/` (excluding tests and
+`src/integration`) and fails when a metric falls below the thresholds in
+`jest.config.js`, so CI fails on a regression. Raise the thresholds when
+coverage improves; do not lower them to land a change. Running a single test
+file also reports a threshold failure because it covers little of `src/`;
+pass `--coverage=false` for focused runs. Reports are written to
+`backend/coverage/`.
 
 ## Seeding demo data
 

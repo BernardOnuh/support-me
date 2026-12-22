@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { Prisma } from "@prisma/client";
 import prisma from "../prisma";
 import { authMiddleware, AuthRequest } from "../middleware/auth";
 import { asyncHandler } from "../middleware/asyncHandler";
@@ -108,18 +109,30 @@ router.post(
       return res.status(200).json(existing);
     }
 
-    const subscription = await prisma.subscription.create({
-      data: {
-        creatorId: creator.id,
-        supporterAddress,
-        token,
-        amount,
-        intervalSecs,
-        onChainId,
-        subscribeTxHash,
-        nextChargeAt: new Date(Date.now() + intervalSecs * 1000),
-      },
-    });
+    let subscription;
+    try {
+      subscription = await prisma.subscription.create({
+        data: {
+          creatorId: creator.id,
+          supporterAddress,
+          token,
+          amount,
+          intervalSecs,
+          onChainId,
+          subscribeTxHash,
+          nextChargeAt: new Date(Date.now() + intervalSecs * 1000),
+        },
+      });
+    } catch (error) {
+      // Two concurrent reports of the same on-chain subscription both pass the
+      // findUnique above; the loser hits the unique index. Replay the winner's
+      // row instead of surfacing a 409 for what is an idempotent request.
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+        const winner = await prisma.subscription.findUnique({ where: { onChainId } });
+        if (winner) return res.status(200).json(winner);
+      }
+      throw error;
+    }
 
     return res.status(201).json(subscription);
   })

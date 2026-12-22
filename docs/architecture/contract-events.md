@@ -295,6 +295,34 @@ Emitted whenever the maximum donation amount guardrail changes.
   }
   ```
 
+#### 2.14.1. `TokenMinDonationChangedEvent`
+Emitted whenever a per-token minimum donation override changes (`set_token_min_donation` or the `SetTokenMinDonation` `AdminAction`). The global `min_don` event is unchanged and is not emitted for per-token changes.
+
+- **Topic Schema**: `["tok_min", token: Address]`
+- **Value Schema**:
+  ```rust
+  pub struct TokenMinDonationChangedEvent {
+      #[topic]
+      pub token: Address,   // token whose override changed
+      pub old_min: i128,    // previous override (0 if there was none)
+      pub new_min: i128,    // new override; 0 means cleared (falls back to the global minimum)
+  }
+  ```
+
+#### 2.14.2. `TokenMaxDonationChangedEvent`
+Emitted whenever a per-token maximum donation override changes (`set_token_max_donation` or the `SetTokenMaxDonation` `AdminAction`).
+
+- **Topic Schema**: `["tok_max", token: Address]`
+- **Value Schema**:
+  ```rust
+  pub struct TokenMaxDonationChangedEvent {
+      #[topic]
+      pub token: Address,
+      pub old_max: i128,
+      pub new_max: i128,    // 0 means cleared (falls back to the global maximum)
+  }
+  ```
+
 #### 2.15. `PauseChangedEvent`
 Emitted whenever the contract is paused or unpaused — covers both the instant `emergency_pause` shortcut and the multisig `Pause`/`Unpause` `AdminAction`s.
 

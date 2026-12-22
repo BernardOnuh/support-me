@@ -34,7 +34,7 @@
 use common::{
     extend_instance_ttl, extend_persistent_ttl, extend_proposal_ttl, extend_subscription_ttl,
     validate_admin_set, AdminAction, AdminProposal, CreatorProfile, DonationRecord, Subscription,
-    ADMIN_PROPOSAL_TTL_SECONDS, MAX_TIMELOCK_DELAY_SECONDS,
+    ADMIN_PROPOSAL_TTL_SECONDS, MAX_ADMINS, MAX_TIMELOCK_DELAY_SECONDS,
 };
 use soroban_sdk::{
     contract, contracterror, contractevent, contractimpl, symbol_short, token, Address, Env,
@@ -288,6 +288,8 @@ pub enum DonationError {
     /// `SetTimelockDelay` exceeds the proposal lifetime, which would make
     /// every proposal expire before its ETA.
     InvalidTimelockDelay = 35,
+    /// The admin set would exceed `MAX_ADMINS` (#654).
+    TooManyAdmins = 36,
 }
 
 #[contractevent(topics = ["sub_failed"])]
@@ -323,6 +325,30 @@ pub struct MinDonationChangedEvent {
 #[contractevent(topics = ["max_don"])]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MaxDonationChangedEvent {
+    pub old_max: i128,
+    pub new_max: i128,
+}
+
+/// Emitted whenever a per-token minimum donation override changes (#653).
+/// `new_min == 0` means the override was cleared and the token now follows
+/// the global minimum.
+#[contractevent(topics = ["tok_min"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TokenMinDonationChangedEvent {
+    #[topic]
+    pub token: Address,
+    pub old_min: i128,
+    pub new_min: i128,
+}
+
+/// Emitted whenever a per-token maximum donation override changes (#653).
+/// `new_max == 0` means the override was cleared and the token now follows
+/// the global maximum.
+#[contractevent(topics = ["tok_max"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TokenMaxDonationChangedEvent {
+    #[topic]
+    pub token: Address,
     pub old_max: i128,
     pub new_max: i128,
 }
@@ -364,6 +390,9 @@ impl DonationContract {
         timelock_delay: u64,
         registry: Address,
     ) {
+        if admins.len() > MAX_ADMINS {
+            soroban_sdk::panic_with_error!(&env, DonationError::TooManyAdmins);
+        }
         validate_admin_set(&admins, threshold);
         if timelock_delay > MAX_TIMELOCK_DELAY_SECONDS {
             soroban_sdk::panic_with_error!(&env, DonationError::InvalidTimelockDelay);
@@ -756,6 +785,9 @@ impl DonationContract {
                 if Self::contains_address(&admins, &new_admin) {
                     soroban_sdk::panic_with_error!(&env, DonationError::AdminAlreadyExists);
                 }
+                if admins.len() >= MAX_ADMINS {
+                    soroban_sdk::panic_with_error!(&env, DonationError::TooManyAdmins);
+                }
                 admins.push_back(new_admin.clone());
                 env.storage().instance().set(&ADMINS_KEY, &admins);
                 // New membership epoch: votes from any earlier membership of
@@ -840,6 +872,12 @@ impl DonationContract {
             }
             AdminAction::SetMaxDonation(max_amount) => {
                 Self::apply_max_donation(&env, max_amount);
+            }
+            AdminAction::SetTokenMinDonation(token, min_amount) => {
+                Self::apply_token_min_donation(&env, &token, min_amount);
+            }
+            AdminAction::SetTokenMaxDonation(token, max_amount) => {
+                Self::apply_token_max_donation(&env, &token, max_amount);
             }
             AdminAction::SetTimelockDelay(new_delay) => {
                 if new_delay > MAX_TIMELOCK_DELAY_SECONDS {
@@ -1041,6 +1079,9 @@ impl DonationContract {
                 if Self::contains_address(&admins, new_admin) {
                     soroban_sdk::panic_with_error!(env, DonationError::AdminAlreadyExists);
                 }
+                if admins.len() >= MAX_ADMINS {
+                    soroban_sdk::panic_with_error!(env, DonationError::TooManyAdmins);
+                }
             }
             AdminAction::RemoveAdmin(old_admin) => {
                 if !Self::contains_address(&admins, old_admin) {
@@ -1081,6 +1122,24 @@ impl DonationContract {
             AdminAction::SetTimelockDelay(delay) => {
                 if *delay > MAX_TIMELOCK_DELAY_SECONDS {
                     soroban_sdk::panic_with_error!(env, DonationError::InvalidTimelockDelay);
+                }
+            }
+            AdminAction::SetTokenMinDonation(token, min_amount) => {
+                if *min_amount < 0 {
+                    soroban_sdk::panic_with_error!(env, DonationError::InvalidAmount);
+                }
+                let max_amount = Self::effective_max(env, token);
+                if *min_amount != 0 && max_amount != 0 && *min_amount > max_amount {
+                    soroban_sdk::panic_with_error!(env, DonationError::InvalidDonationLimits);
+                }
+            }
+            AdminAction::SetTokenMaxDonation(token, max_amount) => {
+                if *max_amount < 0 {
+                    soroban_sdk::panic_with_error!(env, DonationError::InvalidAmount);
+                }
+                let min_amount = Self::effective_min(env, token);
+                if *max_amount != 0 && min_amount > *max_amount {
+                    soroban_sdk::panic_with_error!(env, DonationError::InvalidDonationLimits);
                 }
             }
             AdminAction::SetExecutor(_)
@@ -1139,6 +1198,111 @@ impl DonationContract {
         .publish(env);
     }
 
+    /// Admin-gated: sets the minimum donation for one `token` (#653),
+    /// overriding the global minimum for that token only. Zero clears the
+    /// override (the token follows the global minimum again). Direct calls
+    /// require threshold 1 and a zero timelock; otherwise propose
+    /// `SetTokenMinDonation`. Existing subscriptions are affected the same way
+    /// as for `set_min_donation` (#465).
+    pub fn set_token_min_donation(env: Env, token: Address, min_amount: i128) {
+        Self::require_single_admin_mode(&env);
+        Self::apply_token_min_donation(&env, &token, min_amount);
+    }
+
+    /// Admin-gated: per-token counterpart of `set_max_donation` (#653).
+    pub fn set_token_max_donation(env: Env, token: Address, max_amount: i128) {
+        Self::require_single_admin_mode(&env);
+        Self::apply_token_max_donation(&env, &token, max_amount);
+    }
+
+    /// The minimum donation enforced for `token`: its override if set,
+    /// otherwise the global minimum (0 if unconstrained).
+    pub fn get_min_donation_for(env: Env, token: Address) -> i128 {
+        Self::effective_min(&env, &token)
+    }
+
+    /// The maximum donation enforced for `token`: its override if set,
+    /// otherwise the global maximum (0 if unconstrained).
+    pub fn get_max_donation_for(env: Env, token: Address) -> i128 {
+        Self::effective_max(&env, &token)
+    }
+
+    fn effective_min(env: &Env, token: &Address) -> i128 {
+        env.storage()
+            .instance()
+            .get(&(MIN_DONATION_KEY, token.clone()))
+            .unwrap_or_else(|| env.storage().instance().get(&MIN_DONATION_KEY).unwrap_or(0))
+    }
+
+    fn effective_max(env: &Env, token: &Address) -> i128 {
+        env.storage()
+            .instance()
+            .get(&(MAX_DONATION_KEY, token.clone()))
+            .unwrap_or_else(|| env.storage().instance().get(&MAX_DONATION_KEY).unwrap_or(0))
+    }
+
+    /// Checks `amount` against the limits enforced for `token`.
+    fn check_limits(env: &Env, token: &Address, amount: i128) -> Result<(), DonationError> {
+        let min_amount = Self::effective_min(env, token);
+        if min_amount > 0 && amount < min_amount {
+            return Err(DonationError::AmountTooLow);
+        }
+        let max_amount = Self::effective_max(env, token);
+        if max_amount > 0 && amount > max_amount {
+            return Err(DonationError::AmountTooHigh);
+        }
+        Ok(())
+    }
+
+    /// Per-token min mutation shared by the direct setter and the
+    /// `SetTokenMinDonation` executor arm. Keeps `min <= max` for the token's
+    /// effective pair (its max override, else the global max).
+    fn apply_token_min_donation(env: &Env, token: &Address, min_amount: i128) {
+        assert!(min_amount >= 0, "minimum donation must be non-negative");
+        let max_amount = Self::effective_max(env, token);
+        assert!(
+            min_amount == 0 || max_amount == 0 || min_amount <= max_amount,
+            "minimum donation cannot exceed the maximum donation"
+        );
+        let key = (MIN_DONATION_KEY, token.clone());
+        let old_min: i128 = env.storage().instance().get(&key).unwrap_or(0);
+        if min_amount == 0 {
+            env.storage().instance().remove(&key);
+        } else {
+            env.storage().instance().set(&key, &min_amount);
+        }
+        extend_instance_ttl(env);
+        TokenMinDonationChangedEvent {
+            token: token.clone(),
+            old_min,
+            new_min: min_amount,
+        }
+        .publish(env);
+    }
+
+    fn apply_token_max_donation(env: &Env, token: &Address, max_amount: i128) {
+        assert!(max_amount >= 0, "maximum donation must be non-negative");
+        let min_amount = Self::effective_min(env, token);
+        assert!(
+            max_amount == 0 || min_amount <= max_amount,
+            "maximum donation cannot be less than the minimum donation"
+        );
+        let key = (MAX_DONATION_KEY, token.clone());
+        let old_max: i128 = env.storage().instance().get(&key).unwrap_or(0);
+        if max_amount == 0 {
+            env.storage().instance().remove(&key);
+        } else {
+            env.storage().instance().set(&key, &max_amount);
+        }
+        extend_instance_ttl(env);
+        TokenMaxDonationChangedEvent {
+            token: token.clone(),
+            old_max,
+            new_max: max_amount,
+        }
+        .publish(env);
+    }
+
     /// Transfer `amount` of `token` from `donor` to `creator`, record the
     /// donation locally, and notify the CreatorRegistry (cross-contract) so
     /// the creator's lifetime stats stay in sync.
@@ -1167,14 +1331,8 @@ impl DonationContract {
             soroban_sdk::panic_with_error!(&env, DonationError::InvalidAmount);
         }
 
-        let min_amount: i128 = env.storage().instance().get(&MIN_DONATION_KEY).unwrap_or(0);
-        if min_amount > 0 && amount < min_amount {
-            soroban_sdk::panic_with_error!(&env, DonationError::AmountTooLow);
-        }
-
-        let max_amount: i128 = env.storage().instance().get(&MAX_DONATION_KEY).unwrap_or(0);
-        if max_amount > 0 && amount > max_amount {
-            soroban_sdk::panic_with_error!(&env, DonationError::AmountTooHigh);
+        if let Err(e) = Self::check_limits(&env, &token, amount) {
+            soroban_sdk::panic_with_error!(&env, e);
         }
 
         if memo.len() > MAX_MEMO_LENGTH {
@@ -1265,13 +1423,8 @@ impl DonationContract {
         // Same min/max donation guardrails `donate` enforces (#465) — a
         // recurring pledge must not be able to start below the minimum or
         // above the maximum any more than a one-off donation can.
-        let min_amount: i128 = env.storage().instance().get(&MIN_DONATION_KEY).unwrap_or(0);
-        if min_amount > 0 && amount < min_amount {
-            soroban_sdk::panic_with_error!(&env, DonationError::AmountTooLow);
-        }
-        let max_amount: i128 = env.storage().instance().get(&MAX_DONATION_KEY).unwrap_or(0);
-        if max_amount > 0 && amount > max_amount {
-            soroban_sdk::panic_with_error!(&env, DonationError::AmountTooHigh);
+        if let Err(e) = Self::check_limits(&env, &token, amount) {
+            soroban_sdk::panic_with_error!(&env, e);
         }
 
         if !Self::is_token_allowed(env.clone(), token.clone()) {
@@ -1399,11 +1552,7 @@ impl DonationContract {
             .publish(&env);
             return Err(ChargeError::TokenNotAllowed);
         }
-        let min_amount: i128 = env.storage().instance().get(&MIN_DONATION_KEY).unwrap_or(0);
-        let max_amount: i128 = env.storage().instance().get(&MAX_DONATION_KEY).unwrap_or(0);
-        let below_min = min_amount > 0 && subscription.amount < min_amount;
-        let above_max = max_amount > 0 && subscription.amount > max_amount;
-        if below_min || above_max {
+        if Self::check_limits(&env, &subscription.token, subscription.amount).is_err() {
             SubscriptionChargeFailedEvent {
                 supporter: subscription.supporter.clone(),
                 creator: subscription.creator.clone(),
@@ -4949,6 +5098,322 @@ mod tests {
         assert_eq!(
             persistent_ttl(&env, &donation_client.address, &DONATION_COUNTER),
             PERSISTENT_BUMP_AMOUNT
+        );
+    }
+
+    // ---- #654: admin set cap ----
+
+    fn n_admins(env: &Env, n: u32) -> Vec<Address> {
+        let mut admins = Vec::new(env);
+        for _ in 0..n {
+            admins.push_back(Address::generate(env));
+        }
+        admins
+    }
+
+    #[test]
+    fn test_constructor_accepts_max_admins() {
+        let env = Env::default();
+        env.mock_all_auths_allowing_non_root_auth();
+        let admins = n_admins(&env, common::MAX_ADMINS);
+        let (client, _registry) = deploy_pair(&env, admins.clone(), 1, 0);
+        assert!(client.is_admin(&admins.get(common::MAX_ADMINS - 1).unwrap()));
+    }
+
+    #[test]
+    #[should_panic(expected = "Error(Contract, #36)")]
+    fn test_constructor_rejects_more_than_max_admins() {
+        let env = Env::default();
+        env.mock_all_auths_allowing_non_root_auth();
+        let admins = n_admins(&env, common::MAX_ADMINS + 1);
+        env.register(
+            DonationContract,
+            (admins, 1u32, 0u64, Address::generate(&env)),
+        );
+    }
+
+    #[test]
+    fn test_add_admin_at_cap_rejected_on_propose_and_execute() {
+        let env = Env::default();
+        env.mock_all_auths_allowing_non_root_auth();
+        let admins = n_admins(&env, common::MAX_ADMINS - 1);
+        let (client, _registry) = deploy_pair(&env, admins.clone(), 1, 0);
+        let proposer = admins.get(0).unwrap();
+
+        let a = Address::generate(&env);
+        let b = Address::generate(&env);
+        let pa = client.propose_admin_action(&proposer, &AdminAction::AddAdmin(a.clone()));
+        let pb = client.propose_admin_action(&proposer, &AdminAction::AddAdmin(b.clone()));
+        client.execute_admin_action(&proposer, &pa);
+        assert!(client.is_admin(&a));
+
+        assert_eq!(
+            client.try_execute_admin_action(&proposer, &pb),
+            Err(Ok(DonationError::TooManyAdmins.into()))
+        );
+        assert!(!client.is_admin(&b));
+        assert_eq!(
+            client.try_propose_admin_action(&proposer, &AdminAction::AddAdmin(b)),
+            Err(Ok(DonationError::TooManyAdmins.into()))
+        );
+    }
+
+    /// Worst-case governance call at the cap: every admin has approved, so
+    /// execution recounts `MAX_ADMINS` approvals (one persistent read each).
+    /// Ceilings are deliberately generous so only a real regression trips them.
+    #[test]
+    fn test_execute_at_max_admins_stays_within_budget() {
+        const CPU_CEILING: u64 = 2_500_000; // observed ~1.1M
+        const MEM_CEILING: u64 = 1_000_000; // observed ~0.43M
+        const READ_ENTRY_CEILING: u32 = 70; // observed ~45; Soroban allows 100
+        let env = Env::default();
+        env.mock_all_auths_allowing_non_root_auth();
+        let n = common::MAX_ADMINS;
+        let admins = n_admins(&env, n);
+        let (client, _registry) = deploy_pair(&env, admins.clone(), n, 0);
+        let proposer = admins.get(0).unwrap();
+        let pid = client.propose_admin_action(&proposer, &AdminAction::SetThreshold(1));
+        for i in 1..n {
+            client.approve_admin_action(&admins.get(i).unwrap(), &pid);
+        }
+        client.execute_admin_action(&proposer, &pid);
+
+        let est = env.cost_estimate();
+        let cpu = est.budget().cpu_instruction_cost();
+        let mem = est.budget().memory_bytes_cost();
+        let res = est.resources();
+        std::println!(
+            "donation execute at cap: cpu={cpu} mem={mem} disk_reads={} mem_reads={}",
+            res.disk_read_entries,
+            res.memory_read_entries
+        );
+        assert!(cpu < CPU_CEILING, "cpu {cpu}");
+        assert!(mem < MEM_CEILING, "mem {mem}");
+        assert!(
+            res.disk_read_entries + res.memory_read_entries < READ_ENTRY_CEILING,
+            "ledger read entries regressed"
+        );
+    }
+
+    // ---- #653: per-token donation limits ----
+
+    fn two_tokens<'a>(
+        env: &Env,
+        admin: &Address,
+        client: &DonationContractClient<'a>,
+    ) -> (Address, Address) {
+        let a = create_token_contract(env, admin);
+        let b = create_token_contract(env, admin);
+        client.add_allowed_token(&a);
+        client.add_allowed_token(&b);
+        (a, b)
+    }
+
+    #[test]
+    fn test_token_limits_are_enforced_independently_in_donate() {
+        let env = Env::default();
+        env.mock_all_auths_allowing_non_root_auth();
+        let (admin, client, _registry) = setup(&env);
+        let (a, b) = two_tokens(&env, &admin, &client);
+        let donor = Address::generate(&env);
+        let creator = Address::generate(&env);
+        StellarAssetClient::new(&env, &a).mint(&donor, &1_000_000);
+        StellarAssetClient::new(&env, &b).mint(&donor, &1_000_000);
+        let memo = String::from_bytes(&env, b"");
+
+        client.set_token_min_donation(&a, &1_000);
+        client.set_token_max_donation(&a, &5_000);
+        client.set_token_min_donation(&b, &10);
+        client.set_token_max_donation(&b, &100);
+
+        assert_eq!(client.get_min_donation_for(&a), 1_000);
+        assert_eq!(client.get_max_donation_for(&b), 100);
+
+        // 500 is below a's floor but fine for b; 2_000 is the reverse.
+        assert_eq!(
+            client
+                .try_donate(&donor, &creator, &a, &500, &memo)
+                .unwrap_err()
+                .unwrap(),
+            DonationError::AmountTooLow.into()
+        );
+        client.donate(&donor, &creator, &b, &50, &memo);
+        assert_eq!(
+            client
+                .try_donate(&donor, &creator, &b, &2_000, &memo)
+                .unwrap_err()
+                .unwrap(),
+            DonationError::AmountTooHigh.into()
+        );
+        client.donate(&donor, &creator, &a, &2_000, &memo);
+        assert_eq!(
+            client
+                .try_donate(&donor, &creator, &a, &6_000, &memo)
+                .unwrap_err()
+                .unwrap(),
+            DonationError::AmountTooHigh.into()
+        );
+    }
+
+    #[test]
+    fn test_token_limits_are_enforced_independently_in_subscribe_and_charge() {
+        let env = Env::default();
+        env.mock_all_auths_allowing_non_root_auth();
+        let (admin, client, _registry) = setup(&env);
+        let (a, b) = two_tokens(&env, &admin, &client);
+        let supporter = Address::generate(&env);
+        let creator = Address::generate(&env);
+        let executor = Address::generate(&env);
+        client.set_executor(&executor);
+        StellarAssetClient::new(&env, &a).mint(&supporter, &100_000);
+        StellarAssetClient::new(&env, &b).mint(&supporter, &100_000);
+
+        client.set_token_min_donation(&a, &1_000);
+        client.set_token_max_donation(&b, &100);
+
+        // subscribe: a rejects below its floor, b accepts it; b rejects above its ceiling, a accepts it.
+        assert_eq!(
+            client
+                .try_subscribe(&supporter, &creator, &a, &500, &1_000)
+                .unwrap_err()
+                .unwrap(),
+            DonationError::AmountTooLow.into()
+        );
+        let sub_b = client.subscribe(&supporter, &creator, &b, &50, &1_000);
+        assert_eq!(
+            client
+                .try_subscribe(&supporter, &creator, &b, &500, &1_000)
+                .unwrap_err()
+                .unwrap(),
+            DonationError::AmountTooHigh.into()
+        );
+        let sub_a = client.subscribe(&supporter, &creator, &a, &2_000, &1_000);
+
+        token::Client::new(&env, &a).approve(&supporter, &client.address, &2_000, &10_000);
+        token::Client::new(&env, &b).approve(&supporter, &client.address, &50, &10_000);
+
+        // Tighten only token a: its subscription stops charging, b's still charges.
+        client.set_token_min_donation(&a, &3_000);
+        env.ledger().with_mut(|li| li.timestamp = 5_000);
+        assert_eq!(
+            client
+                .try_charge_subscription(&executor, &sub_a)
+                .unwrap_err()
+                .unwrap(),
+            ChargeError::AmountOutOfBounds
+        );
+        client.charge_subscription(&executor, &sub_b);
+    }
+
+    #[test]
+    fn test_token_limits_fall_back_to_global_and_can_be_cleared() {
+        let env = Env::default();
+        env.mock_all_auths_allowing_non_root_auth();
+        let (admin, client, _registry) = setup(&env);
+        let (a, b) = two_tokens(&env, &admin, &client);
+
+        client.set_min_donation(&100);
+        client.set_max_donation(&1_000);
+        assert_eq!(client.get_min_donation_for(&a), 100);
+        assert_eq!(client.get_max_donation_for(&b), 1_000);
+
+        // Override wins for a only.
+        client.set_token_min_donation(&a, &500);
+        assert_eq!(client.get_min_donation_for(&a), 500);
+        assert_eq!(client.get_min_donation_for(&b), 100);
+        assert_eq!(client.get_min_donation(), 100);
+
+        // Zero clears the override.
+        client.set_token_min_donation(&a, &0);
+        assert_eq!(client.get_min_donation_for(&a), 100);
+    }
+
+    #[test]
+    fn test_token_limit_invariant_is_enforced_per_token() {
+        let env = Env::default();
+        env.mock_all_auths_allowing_non_root_auth();
+        let (admin, client, _registry) = setup(&env);
+        let (a, b) = two_tokens(&env, &admin, &client);
+
+        client.set_max_donation(&1_000);
+        // Above the effective (global) max for token a.
+        assert!(client.try_set_token_min_donation(&a, &2_000).is_err());
+        client.set_token_max_donation(&a, &5_000);
+        client.set_token_min_donation(&a, &2_000);
+        // Below a's min.
+        assert!(client.try_set_token_max_donation(&a, &1_500).is_err());
+        // Token b is unaffected by a's limits and still bound by the global max.
+        assert!(client.try_set_token_min_donation(&b, &1_500).is_err());
+        client.set_token_min_donation(&b, &900);
+    }
+
+    #[test]
+    fn test_token_limit_actions_via_multisig_validate_and_execute() {
+        let env = Env::default();
+        env.mock_all_auths_allowing_non_root_auth();
+        let admin1 = Address::generate(&env);
+        let admin2 = Address::generate(&env);
+        let admins = Vec::from_array(&env, [admin1.clone(), admin2.clone()]);
+        let (client, _registry) = deploy_pair(&env, admins, 2, 0);
+        let token = Address::generate(&env);
+
+        assert_eq!(
+            client
+                .try_propose_admin_action(
+                    &admin1,
+                    &AdminAction::SetTokenMinDonation(token.clone(), -1)
+                )
+                .unwrap_err()
+                .unwrap(),
+            DonationError::InvalidAmount.into()
+        );
+        let max = client.propose_admin_action(
+            &admin1,
+            &AdminAction::SetTokenMaxDonation(token.clone(), 100),
+        );
+        client.approve_admin_action(&admin2, &max);
+        client.execute_admin_action(&admin1, &max);
+        assert_eq!(client.get_max_donation_for(&token), 100);
+        // Global value untouched.
+        assert_eq!(client.get_max_donation(), 0);
+        assert_eq!(
+            client
+                .try_propose_admin_action(
+                    &admin1,
+                    &AdminAction::SetTokenMinDonation(token.clone(), 101)
+                )
+                .unwrap_err()
+                .unwrap(),
+            DonationError::InvalidDonationLimits.into()
+        );
+    }
+
+    #[test]
+    fn test_token_limit_change_events_carry_the_token() {
+        let env = Env::default();
+        env.mock_all_auths_allowing_non_root_auth();
+        let (_admin, client, _registry) = setup(&env);
+        let token = Address::generate(&env);
+
+        client.set_token_min_donation(&token, &10);
+        assert_eq!(
+            env.events().all(),
+            std::vec![TokenMinDonationChangedEvent {
+                token: token.clone(),
+                old_min: 0,
+                new_min: 10
+            }
+            .to_xdr(&env, &client.address)]
+        );
+        client.set_token_max_donation(&token, &50);
+        assert_eq!(
+            env.events().all(),
+            std::vec![TokenMaxDonationChangedEvent {
+                token,
+                old_max: 0,
+                new_max: 50
+            }
+            .to_xdr(&env, &client.address)]
         );
     }
 }

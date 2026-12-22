@@ -177,11 +177,27 @@ pub struct Subscription {
     pub active: bool,
 }
 
+/// Maximum number of admins either contract will hold (#654).
+///
+/// Every vote recount (`execute_admin_action`, `cancel_admin_action`) does one
+/// persistent read per admin, `is_admin` loads and scans the whole vector
+/// (kept in instance storage, which is loaded on every invocation), and
+/// Soroban caps the ledger entries a single transaction may read/footprint.
+/// 20 keeps the worst-case recount at 20 reads, well under the network's
+/// per-transaction read-entry limit, while leaving room for a real
+/// multisig. Enforced by the constructors, `AddAdmin` proposal validation and
+/// the `AddAdmin` execution arm.
+pub const MAX_ADMINS: u32 = 20;
+
 /// Validates the initial admin set passed to a contract constructor: the list
 /// must be non-empty and free of duplicates, and `threshold` must be between 1
-/// and the number of admins.
+/// and the number of admins. The length is capped at [`MAX_ADMINS`] (checked
+/// before the quadratic duplicate scan, which therefore runs on at most
+/// `MAX_ADMINS` entries). Contracts check the cap themselves first to raise
+/// their typed error; the assertion here is the backstop.
 pub fn validate_admin_set(admins: &Vec<Address>, threshold: u32) {
     assert!(!admins.is_empty(), "admin list cannot be empty");
+    assert!(admins.len() <= MAX_ADMINS, "too many admins");
     assert!(
         threshold > 0 && threshold <= admins.len(),
         "invalid signature threshold"
@@ -229,6 +245,15 @@ pub enum AdminAction {
     /// proposals. Validated against `ADMIN_PROPOSAL_TTL_SECONDS` so a proposal
     /// can still be executed before it expires.
     SetTimelockDelay(u64),
+    /// Sets the minimum donation for one token (#653), in that token's
+    /// smallest unit. Overrides the global `SetMinDonation` value for that
+    /// token; zero clears the override so the token falls back to the global
+    /// value. Appended (not a payload change to `SetMinDonation`) so existing
+    /// variant discriminants and in-flight proposals stay decodable.
+    SetTokenMinDonation(Address, i128),
+    /// Sets the maximum donation for one token (#653); same override and
+    /// clearing semantics as `SetTokenMinDonation`.
+    SetTokenMaxDonation(Address, i128),
 }
 
 /// Proposal for sensitive multi-signature administrative changes.
@@ -289,6 +314,27 @@ mod tests {
     fn validate_admin_set_rejects_empty() {
         let env = Env::default();
         validate_admin_set(&Vec::new(&env), 1);
+    }
+
+    #[test]
+    #[should_panic(expected = "too many admins")]
+    fn validate_admin_set_rejects_above_cap() {
+        let env = Env::default();
+        let mut admins = Vec::new(&env);
+        for _ in 0..=MAX_ADMINS {
+            admins.push_back(Address::generate(&env));
+        }
+        validate_admin_set(&admins, 1);
+    }
+
+    #[test]
+    fn validate_admin_set_accepts_cap() {
+        let env = Env::default();
+        let mut admins = Vec::new(&env);
+        for _ in 0..MAX_ADMINS {
+            admins.push_back(Address::generate(&env));
+        }
+        validate_admin_set(&admins, MAX_ADMINS);
     }
 
     #[test]
