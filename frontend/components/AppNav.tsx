@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useFocusTrap } from '@/lib/useFocusTrap';
@@ -51,13 +51,16 @@ const ALL_LINKS = [...PRIMARY_LINKS, ...SECONDARY_LINKS];
 export function AppNav() {
   const pathname = usePathname();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [lastPathname, setLastPathname] = useState(pathname);
   const drawerRef = useRef<HTMLDivElement | null>(null);
 
   // Close the drawer on route change (a Link navigation that doesn't go
-  // through the drawer's own onClick, e.g. browser back/forward).
-  useEffect(() => {
+  // through the drawer's own onClick, e.g. browser back/forward). Adjusting
+  // state during render avoids an extra closed-drawer commit + effect pass.
+  if (lastPathname !== pathname) {
+    setLastPathname(pathname);
     setMobileMenuOpen(false);
-  }, [pathname]);
+  }
 
   useFocusTrap({
     active: mobileMenuOpen,
