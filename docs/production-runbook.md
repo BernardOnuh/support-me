@@ -14,8 +14,40 @@ Vercel source-map uploads are optional. Configure `SENTRY_AUTH_TOKEN`,
 `SENTRY_ORG`, and `SENTRY_PROJECT` in the Vercel production environment to
 enable them. Builds without all three values skip source-map uploads.
 
+## Health Checks
+
+`GET /health/live` is a cheap liveness probe, `GET /health` is the aggregate
+operational check, and `GET /health/executor` reports the subscription
+executor in isolation. All three are rate-limited per IP.
+
+By default every caller gets only the aggregate status:
+
+```json
+{ "status": "degraded" }
+```
+
+The dependency breakdown (`dependencies.sorobanRpc`,
+`dependencies.subscriptionExecutor`, `dependencies.eventListener` and
+`dependencies.network` on `/health`, plus executor balances and error strings
+on `/health/executor`) is operator-only. To see it, send the shared secret in
+the `X-Health-Detail-Key` header:
+
+```bash
+curl -H "X-Health-Detail-Key: $HEALTH_DETAIL_SECRET" https://your-backend.com/health
+```
+
+`HEALTH_DETAIL_SECRET` must be set in the backend environment (Railway), and
+the header value must match it exactly. If the secret is unset or the header
+is missing/wrong, only `{ "status": "..." }` is returned.
+
+Aggregate `status` values are `ok`, `degraded` (Soroban RPC down, executor
+degraded, or a recovered event-listener cursor gap), and `unhealthy`
+(executor unhealthy or a testnet reset detected). With the detail header, a
+down RPC is reported as `dependencies.sorobanRpc.status: "down"`.
+
 ## Table of Contents
 
+- [Health Checks](#health-checks)
 - [RPC Outage](#rpc-outage)
 - [Database Connectivity Issues](#database-connectivity-issues)
 - [Failed Recurring-Charge Job](#failed-recurring-charge-job)
@@ -40,14 +72,20 @@ enable them. Builds without all three values skip source-map uploads.
 
 **Symptoms:**
 
-- `/health` endpoint returns `status: "degraded"` with `sorobanRpc.status: "error"`
+- `/health` returns `status: "degraded"` (the public response body is only
+  `{"status":"degraded"}`; with `X-Health-Detail-Key: $HEALTH_DETAIL_SECRET`,
+  the detail reports `dependencies.sorobanRpc.status: "down"`)
 - Dashboard and profile pages stop showing live donations
 - Recurring donations fail with `lastError` containing RPC-related messages
-- Backend logs show: `SorobanEventListener: poll failed: Soroban RPC getEvents failed: ...`
+- Backend logs show:
+  `SorobanEventListener: poll failed: Soroban RPC getEvents failed on all configured endpoints (...)`
 
 **Monitoring:**
 
 - Check `/health` endpoint: `curl https://your-backend.com/health`
+- For the dependency breakdown, send the operator header (see
+  [Health Checks](#health-checks)):
+  `curl -H "X-Health-Detail-Key: $HEALTH_DETAIL_SECRET" https://your-backend.com/health`
 - Review backend logs for RPC errors
 - Monitor `SubscriptionExecutor` logs for charge failures
 
@@ -79,7 +117,8 @@ enable them. Builds without all three values skip source-map uploads.
    - Restart the backend service on Railway
 
 5. **Verify Recovery**
-   - Check `/health` returns `status: "ok"`
+   - Check `/health` returns `status: "ok"` (with the detail header, also
+     `dependencies.sorobanRpc.status: "ok"`)
    - Monitor logs for successful event polling
    - Verify dashboard shows live donations again
 
@@ -173,7 +212,10 @@ enable them. Builds without all three values skip source-map uploads.
 
 **Symptoms:**
 
-- Backend logs show: `SubscriptionExecutor: could not process subscription {id}: ...`
+- Backend logs show `SubscriptionExecutor charge failed` (with `subscriptionId`
+  and `error`) for contract-side failures, or
+  `SubscriptionExecutor charge skipped: executor-side error` for RPC/executor-side
+  failures
 - Database records show `lastError` field populated on subscriptions
 - `nextChargeAt` is in the past but `lastChargedAt` is not updated
 - Supporters receive payment failure emails (if notifications are configured)
@@ -184,8 +226,8 @@ enable them. Builds without all three values skip source-map uploads.
   ```sql
   SELECT * FROM "Subscription"
   WHERE active = true
-  AND next_charge_at <= NOW()
-  AND last_charged_at < NOW() - INTERVAL '1 hour';
+  AND "nextChargeAt" <= NOW()
+  AND ("lastChargedAt" IS NULL OR "lastChargedAt" < NOW() - INTERVAL '1 hour');
   ```
 
 ### Response Steps
@@ -211,12 +253,23 @@ enable them. Builds without all three values skip source-map uploads.
 4. **Common Failure Types**
 
    **Insufficient Allowance:**
-   - Error: "transfer_from failed" or similar
+   - Error: `lastError` prefixed with `InsufficientAllowance:` (contract
+     `ChargeError` #1, e.g. `InsufficientAllowance: Error(Contract, #1)`)
    - Action: Supporter must re-approve allowance on-chain
    - No backend fix required - user action needed
 
+   **Insufficient Balance:**
+   - Error: `lastError` prefixed with `InsufficientBalance:` (contract
+     `ChargeError` #2)
+   - Action: Supporter must top up their token balance
+
+   **Token Not Allowed / Amount Out Of Bounds:**
+   - Error: `lastError` prefixed with `TokenNotAllowed:` or
+     `AmountOutOfBounds:` (contract `ChargeError` #3 / #4)
+   - Action: Check the token allowlist and min/max donation bounds
+
    **RPC Timeout:**
-   - Error: "Transaction did not confirm within 30s"
+   - Error: `Transaction <hash> did not confirm within 30s`
    - Action: Check RPC status, executor will retry automatically
    - May need to increase timeout if RPC is slow
 
@@ -435,8 +488,10 @@ enable them. Builds without all three values skip source-map uploads.
 ### Response Steps
 
 1. **Check Event Listener Status**
-   - Review backend logs for: `SorobanEventListener: polling ...`
-   - If warning appears: `DONATION_CONTRACT_ID is not set`
+   - Review backend logs for:
+     `SorobanEventListener: polling <rpc-url> for contracts [...] every <ms>ms`
+   - If warning appears:
+     `SorobanEventListener: NEXT_PUBLIC_DONATION_CONTRACT_ID is not set, skipping event polling.`
    - Check if listener is running in `server.ts`
 
 2. **Check RPC Connectivity**
@@ -485,8 +540,11 @@ enable them. Builds without all three values skip source-map uploads.
 
 **Symptoms**
 
-- Backend logs: `EXECUTOR_SECRET_KEY is not set, recurring donations will not be charged`
-- Subscription charges fail with "executor not authorized" errors
+- Backend logs:
+  `SubscriptionExecutor cannot start: missing DONATION_CONTRACT_ID or EXECUTOR_SECRET_KEY.`
+- Subscription charges fail with a contract authorization error (for example
+  `Error(Contract, #26)` when no executor is set, or `Error(Contract, #6)`
+  when the key is not the authorized executor)
 - `SubscriptionExecutor` doesn't start
 
 **Monitoring**
@@ -521,7 +579,9 @@ enable them. Builds without all three values skip source-map uploads.
 
 4. **Fund Executor Key**
    - Executor key needs XLM for transaction fees
-   - Fund from a wallet: `stellar-cli payment --destination <executor_public> --amount 10`
+   - Fund from a wallet:
+     `stellar tx new payment --source-account <funding_identity> --destination <executor_public> --amount 100000000`
+     (amount is in stroops; `100000000` stroops = 10 XLM)
    - Monitor balance and auto-fund if needed
 
 5. **Verify Executor is Authorized in Contract**
@@ -530,7 +590,9 @@ enable them. Builds without all three values skip source-map uploads.
    - This requires admin privileges on the contract
 
 6. **Verify Recovery**
-   - Check logs: `SubscriptionExecutor: charging due subscriptions every ...`
+   - Check logs: `SubscriptionExecutor started` (startup, with `pollIntervalMs`
+     and `expectedIntervalMs`) and `SubscriptionExecutor tick started` (each
+     tick, with `dueCount`)
    - Monitor successful subscription charges
    - Verify executor public key matches contract authorization
 
@@ -549,7 +611,14 @@ enable them. Builds without all three values skip source-map uploads.
 ### Backend Health Check
 
 ```bash
+# Public aggregate status (no dependency detail)
 curl https://your-backend.com/health
+
+# Full dependency breakdown (operator secret; see Health Checks)
+curl -H "X-Health-Detail-Key: $HEALTH_DETAIL_SECRET" https://your-backend.com/health
+
+# Executor-only health (same header for balance/error detail)
+curl -H "X-Health-Detail-Key: $HEALTH_DETAIL_SECRET" https://your-backend.com/health/executor
 ```
 
 ### Check Backend Logs (Railway)
@@ -580,8 +649,8 @@ curl -X POST https://soroban-testnet.stellar.org \
 SELECT id, "supporterAddress", "lastError", "nextChargeAt", "lastChargedAt"
 FROM "Subscription"
 WHERE active = true
-AND next_charge_at <= NOW()
-AND last_charged_at < NOW() - INTERVAL '1 hour';
+AND "nextChargeAt" <= NOW()
+AND ("lastChargedAt" IS NULL OR "lastChargedAt" < NOW() - INTERVAL '1 hour');
 ```
 
 ### Check Recent Donation Events
@@ -622,4 +691,4 @@ This runbook should be updated:
 - After incident post-mortems
 - When response procedures change
 
-Last updated: 2025-01-XX
+Last updated: 2026-12-22
